@@ -15,7 +15,14 @@ export function MongoQueue({ db }: { db: Db }) {
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
       await jobs.insertMany(
-        list.map(({ name, payload }) => ({ queueName, name, payload, status: "pending" as const, attempts: 0, startAfter: new Date() })),
+        list.map(({ name, payload, startAfter = new Date() }) => ({
+          queueName,
+          name,
+          payload,
+          status: "pending" as const,
+          attempts: 0,
+          startAfter,
+        })),
         { session },
       );
     },
@@ -116,6 +123,7 @@ async function runJob(jobs: Jobs, job: WithId<JobDocument>, handler: JobHandler,
 export type JobParams = {
   name: string;
   payload: unknown;
+  startAfter?: Date;
 };
 
 export type EnqueueOptions = {
