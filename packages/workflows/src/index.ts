@@ -1,5 +1,6 @@
 import { type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-workflows/core";
-import { type ClientSession, type Collection, type Db, ObjectId } from "mongodb";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type ClientSession, type Collection, type Db, ObjectId, type WithId } from "mongodb";
 
 export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflows: WorkflowDefinition[] }) {
   const queue = MongoQueue({ db });
@@ -12,6 +13,11 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
       await instances.createIndex(
         { name: 1, idempotencyKey: 1 },
         { name: "idempotency_keys", unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } },
+        {},
+      );
+      await instances.createIndex(
+        { name: 1, version: 1 },
+        { name: "running_workflows", partialFilterExpression: { status: "running" } },
         {},
       );
       for (const { name, version, steps } of definitions) {
@@ -44,31 +50,63 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
         );
         if (upsertedCount === 0) return { started: false };
       }
-      await queue.enqueue(queueNameOf(definition), { name: firstStep.name, payload: { workflowId: _id.toHexString() } }, { session });
+      await enqueueStep(queue, instances, definition, firstStep, _id, session);
       return { started: true };
     },
 
-    work(options: WorkOptions = {}) {
+    work({ reconcileIntervalMs = 60_000, ...options }: WorkflowWorkOptions = {}) {
+      const stopping = new AbortController();
       const workers = definitions.map((definition) =>
-        queue.work(queueNameOf(definition), (job, context) => runStep(db, queue, instances, definition, job, context), options),
+        queue.work(queueNameOf(definition), (job, context) => runStep(db, queue, instances, definition, job, context), {
+          ...options,
+          onJobFailed: (job) => failWorkflowsAmong(queue, instances, [{ currentJobId: job.id }]),
+        }),
       );
+      let reconciling: Promise<void> | undefined;
+
+      async function reconcile() {
+        while (!stopping.signal.aborted) {
+          for (const definition of definitions) await failWorkflowsWithFailedStep(queue, instances, definition);
+          await sleep(reconcileIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
+        }
+      }
 
       return {
         start() {
           for (const worker of workers) worker.start();
+          reconciling ??= reconcile();
         },
         async stop() {
-          await Promise.all(workers.map((worker) => worker.stop()));
+          stopping.abort();
+          await Promise.all([...workers.map((worker) => worker.stop()), reconciling]);
         },
       };
     },
   };
 }
 
+async function enqueueStep(
+  queue: Queue,
+  instances: Instances,
+  definition: WorkflowDefinition,
+  step: WorkflowStep,
+  _id: ObjectId,
+  session: ClientSession,
+) {
+  const { jobIds } = await queue.enqueue(
+    queueNameOf(definition),
+    { name: step.name, payload: { workflowId: _id.toHexString() } },
+    { session },
+  );
+  const [currentJobId] = jobIds;
+  if (currentJobId === undefined) throw new Error(`Step ${step.name} of workflow ${_id.toHexString()} was not enqueued`);
+  await instances.updateOne({ _id }, { $set: { currentJobId } }, { session });
+}
+
 async function runStep(
   db: Db,
-  queue: ReturnType<typeof MongoQueue>,
-  instances: Collection<WorkflowDocument>,
+  queue: Queue,
+  instances: Instances,
   definition: WorkflowDefinition,
   job: Job,
   { markAsCompleted }: JobHandlerContext,
@@ -85,10 +123,36 @@ async function runStep(
       if (!instance) throw new Error(`Workflow ${_id.toHexString()} not found`);
 
       await step.run(instance.input, { session });
-      if (nextStep) await queue.enqueue(queueNameOf(definition), { name: nextStep.name, payload: job.payload }, { session });
+      if (nextStep) await enqueueStep(queue, instances, definition, nextStep, _id, session);
       else await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
       await markAsCompleted(session);
     }),
+  );
+}
+
+async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, { name, version }: WorkflowDefinition) {
+  let batch: WithId<WorkflowDocument>[] = [];
+  for await (const instance of instances.find({ name, version, status: "running" })) {
+    batch.push(instance);
+    if (batch.length < 500) continue;
+    await failWorkflowsAmong(queue, instances, batch);
+    batch = [];
+  }
+  await failWorkflowsAmong(queue, instances, batch);
+}
+
+async function failWorkflowsAmong(queue: Queue, instances: Instances, running: Pick<WorkflowDocument, "currentJobId">[]) {
+  const jobs = await queue.getJobs(running.flatMap((instance) => instance.currentJobId ?? []));
+  const failedJobs = jobs.filter((job) => job.status === "failed");
+  if (failedJobs.length === 0) return;
+
+  await instances.bulkWrite(
+    failedJobs.map((job) => ({
+      updateOne: {
+        filter: { currentJobId: job.id, status: "running" as const },
+        update: { $set: { status: "failed" as const, failedStep: job.name, failureReason: job.latestFailureReason ?? "" } },
+      },
+    })),
   );
 }
 
@@ -114,15 +178,26 @@ export type WorkflowStep = {
   run: (input: unknown, context: { session: ClientSession }) => Promise<void> | void;
 };
 
+export type WorkflowWorkOptions = Omit<WorkOptions, "onJobFailed"> & {
+  reconcileIntervalMs?: number;
+};
+
 export type StartOptions = {
   session: ClientSession;
   idempotencyKey?: string;
 };
 
+type Queue = ReturnType<typeof MongoQueue>;
+
+type Instances = Collection<WorkflowDocument>;
+
 type WorkflowDocument = {
   name: string;
   version: number;
   input: unknown;
-  status: "running" | "completed";
+  status: "running" | "completed" | "failed";
+  currentJobId?: string;
   idempotencyKey?: string;
+  failedStep?: string;
+  failureReason?: string;
 };
