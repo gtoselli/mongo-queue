@@ -38,8 +38,8 @@ describe("enqueue a job with an idempotency key", () => {
       return queue.enqueue("emails", { name: "sendOrderConfirmation", payload: { attempt: 2 }, idempotencyKey: "order-42" }, { session });
     });
 
-    expect(first).toEqual({ enqueued: 1, duplicates: 0 });
-    expect(second).toEqual({ enqueued: 0, duplicates: 1 });
+    expect(first).toEqual(expect.objectContaining({ enqueued: 1, duplicates: 0 }));
+    expect(second).toEqual(expect.objectContaining({ enqueued: 0, duplicates: 1 }));
     expect(await db.collection("orders").countDocuments()).toBe(1);
     expect(await db.collection("jobs").find().toArray()).toEqual([expect.objectContaining({ payload: { attempt: 1 } })]);
   });
@@ -100,7 +100,7 @@ describe("enqueue a job with an idempotency key", () => {
       ),
     );
 
-    expect(result).toEqual({ enqueued: 2, duplicates: 0 });
+    expect(result).toEqual(expect.objectContaining({ enqueued: 2, duplicates: 0 }));
     expect(await db.collection("jobs").countDocuments()).toBe(2);
   });
 });

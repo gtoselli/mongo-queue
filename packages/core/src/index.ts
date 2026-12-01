@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ClientSession, Collection, Db, WithId } from "mongodb";
+import { type ClientSession, type Collection, type Db, ObjectId, type WithId } from "mongodb";
 
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection<JobDocument>("jobs");
@@ -14,7 +14,7 @@ export function MongoQueue({ db }: { db: Db }) {
 
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
-      const { insertedCount, upsertedCount } = await jobs.bulkWrite(
+      const { insertedIds, upsertedIds } = await jobs.bulkWrite(
         list.map(({ name, payload, startAfter = new Date(), idempotencyKey }) => {
           const job = { payload, status: "pending" as const, attempts: 0, startAfter };
           if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
@@ -22,8 +22,23 @@ export function MongoQueue({ db }: { db: Db }) {
         }),
         { session },
       );
-      const enqueued = insertedCount + upsertedCount;
-      return { enqueued, duplicates: list.length - enqueued };
+      const jobIds = list.flatMap((_, index) => (insertedIds[index] ?? upsertedIds[index])?.toHexString() ?? []);
+      return { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
+    },
+
+    async getJobs(ids: string[]): Promise<JobState[]> {
+      const found = await jobs.find({ _id: { $in: ids.map((id) => new ObjectId(id)) } }).toArray();
+      return found.map((job) => {
+        const state: JobState = {
+          id: job._id.toHexString(),
+          name: job.name,
+          payload: job.payload,
+          status: job.status,
+          attempts: job.attempts,
+        };
+        if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
+        return state;
+      });
     },
 
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
@@ -142,6 +157,12 @@ export type Job = {
   id: string;
   name: string;
   payload: unknown;
+};
+
+export type JobState = Job & {
+  status: "pending" | "running" | "completed" | "failed";
+  attempts: number;
+  latestFailureReason?: string;
 };
 
 export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
