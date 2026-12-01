@@ -9,6 +9,7 @@
   "scripts": {
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
+    "test:db:down": "docker compose -f docker-compose.test.yml down",
     "typecheck": "pnpm -r run typecheck",
     "prepare": "husky",
     "lint:check": "oxlint",

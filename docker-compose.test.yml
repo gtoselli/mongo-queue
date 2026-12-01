@@ -1,0 +1,17 @@
+name: mongo-workflows-test
+
+services:
+  mongo:
+    image: mongo:8
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27117:27017"
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test: >-
+        mongosh --quiet --eval
+        "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }"
+      interval: 1s
+      timeout: 5s
+      retries: 30
