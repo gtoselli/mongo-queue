@@ -30,7 +30,7 @@ describe("recover jobs stuck in running", () => {
     await Promise.all(workers.map((worker) => worker.stop()));
   });
 
-  it("runs a job again when it has been running for longer than maxDurationMs", async () => {
+  it("runs a job again when it has been running for longer than rescueAfterMs", async () => {
     await inTransaction(client, async (session) => {
       await queue.enqueue("shipping", { name: "shipOrder", payload: { orderNumber: 42 } }, { session });
     });
@@ -47,11 +47,11 @@ describe("recover jobs stuck in running", () => {
       recovered.resolve();
     };
 
-    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 50 });
+    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 50 });
     workers.push(firstWorker);
     firstWorker.start();
     await firstAttemptStarted.promise;
-    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 50 });
+    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 50 });
     workers.push(secondWorker);
     secondWorker.start();
 
@@ -76,7 +76,7 @@ describe("recover jobs stuck in running", () => {
     const firstWorker = queue.work("shipping", handler, {
       pollingIntervalMs: 10,
       rescuerIntervalMs: 10,
-      maxDurationMs: 50,
+      rescueAfterMs: 50,
       maxAttempts: 1,
     });
     workers.push(firstWorker);
@@ -85,7 +85,7 @@ describe("recover jobs stuck in running", () => {
     const secondWorker = queue.work("shipping", handler, {
       pollingIntervalMs: 10,
       rescuerIntervalMs: 10,
-      maxDurationMs: 50,
+      rescueAfterMs: 50,
       maxAttempts: 1,
     });
     workers.push(secondWorker);
@@ -95,7 +95,7 @@ describe("recover jobs stuck in running", () => {
     expect(calls).toBe(1);
   });
 
-  it("leaves a running job alone while it is within maxDurationMs", async () => {
+  it("leaves a running job alone while it is within rescueAfterMs", async () => {
     await inTransaction(client, async (session) => {
       await queue.enqueue("shipping", { name: "shipOrder", payload: { orderNumber: 42 } }, { session });
     });
@@ -112,14 +112,14 @@ describe("recover jobs stuck in running", () => {
       otherJobHandled.resolve();
     };
 
-    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 60_000 });
+    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 60_000 });
     workers.push(firstWorker);
     firstWorker.start();
     await shipOrderStarted.promise;
     await inTransaction(client, async (session) => {
       await queue.enqueue("shipping", { name: "printLabel", payload: { orderNumber: 42 } }, { session });
     });
-    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 60_000 });
+    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 60_000 });
     workers.push(secondWorker);
     secondWorker.start();
 
@@ -159,11 +159,11 @@ describe("recover jobs stuck in running", () => {
       }
     };
 
-    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 50 });
+    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 50 });
     workers.push(firstWorker);
     firstWorker.start();
     await firstAttemptStarted.promise;
-    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, maxDurationMs: 50 });
+    const secondWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 50 });
     workers.push(secondWorker);
     secondWorker.start();
     await recoveryStarted.promise;
