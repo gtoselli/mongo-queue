@@ -219,6 +219,16 @@ importers:
         specifier: ^7.9.1
         version: 7.9.1
 
+  packages/workflows:
+    dependencies:
+      '@mongo-workflows/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      mongodb:
+        specifier: ^7.9.1
+        version: 7.9.1
+
 packages:
 
   '@cacheable/memory@2.2.0':

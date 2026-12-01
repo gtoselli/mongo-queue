@@ -3,6 +3,7 @@
     "module": "nodenext",
     "target": "es2024",
     "types": ["node"],
+    "customConditions": ["@mongo-workflows/source"],
 
     "strict": true,
     "noUncheckedIndexedAccess": true,
