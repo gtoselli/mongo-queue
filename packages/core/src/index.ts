@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ClientSession, Db } from "mongodb";
+import type { ClientSession, Collection, Db, WithId } from "mongodb";
 
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection<JobDocument>("jobs");
@@ -13,39 +13,22 @@ export function MongoQueue({ db }: { db: Db }) {
       );
     },
 
-    work(queueName: string, handler: JobHandler, { pollingIntervalMs = 1000, maxAttempts = 3, retryDelayMs = 1000 }: WorkOptions = {}) {
+    work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
+      const settings = { ...DEFAULT_WORK_OPTIONS, ...options };
       const stopping = new AbortController();
       let loop: Promise<void> | undefined;
 
+      let nextRescueAt = 0;
+
       async function run() {
         while (!stopping.signal.aborted) {
-          const job = await jobs.findOneAndUpdate(
-            { queueName, status: "pending", startAfter: { $lte: new Date() } },
-            { $set: { status: "running" }, $inc: { attempts: 1 } },
-            { returnDocument: "after" },
-          );
-          if (!job) {
-            await sleep(pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
-            continue;
+          if (Date.now() >= nextRescueAt) {
+            await rescueStuckJobs(jobs, queueName, settings);
+            nextRescueAt = Date.now() + settings.rescuerIntervalMs;
           }
-          const running = { _id: job._id, status: "running" as const };
-          try {
-            await handler(
-              { id: job._id.toHexString(), name: job.name, payload: job.payload },
-              {
-                async markAsCompleted(session) {
-                  await jobs.updateOne(running, { $set: { status: "completed" } }, { session });
-                },
-              },
-            );
-            await jobs.updateOne(running, { $set: { status: "completed" } });
-          } catch (error) {
-            const latestFailureReason = error instanceof Error ? error.message : String(error);
-            const retry = job.attempts < maxAttempts;
-            await jobs.updateOne(running, {
-              $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason },
-            });
-          }
+          const job = await claimJob(jobs, queueName);
+          if (job) await runJob(jobs, job, handler, settings);
+          else await sleep(settings.pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
         }
       }
 
@@ -60,6 +43,58 @@ export function MongoQueue({ db }: { db: Db }) {
       };
     },
   };
+}
+
+const DEFAULT_WORK_OPTIONS: Required<WorkOptions> = {
+  pollingIntervalMs: 1000,
+  maxAttempts: 3,
+  retryDelayMs: 1000,
+  maxDurationMs: 60_000,
+  rescuerIntervalMs: 10_000,
+};
+
+async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, maxDurationMs }: Required<WorkOptions>) {
+  await jobs.updateMany({ queueName, status: "running", runningAt: { $lte: new Date(Date.now() - maxDurationMs) } }, [
+    {
+      $set: {
+        status: { $cond: [{ $gte: ["$attempts", maxAttempts] }, "failed", "pending"] },
+        latestFailureReason: `Job exceeded maxDurationMs of ${maxDurationMs}`,
+      },
+    },
+  ]);
+}
+
+function claimJob(jobs: Jobs, queueName: string) {
+  const now = new Date();
+  return jobs.findOneAndUpdate(
+    { queueName, status: "pending", startAfter: { $lte: now } },
+    { $set: { status: "running", runningAt: now }, $inc: { attempts: 1 } },
+    { returnDocument: "after" },
+  );
+}
+
+async function runJob(jobs: Jobs, job: WithId<JobDocument>, handler: JobHandler, { maxAttempts, retryDelayMs }: Required<WorkOptions>) {
+  const thisAttempt = { _id: job._id, status: "running" as const, attempts: job.attempts };
+  const context: JobHandlerContext = {
+    async markAsCompleted(session) {
+      const { matchedCount } = await jobs.updateOne(thisAttempt, { $set: { status: "completed" } }, { session });
+      if (matchedCount === 0) throw new Error("Job is no longer running this attempt");
+    },
+  };
+
+  try {
+    await handler({ id: job._id.toHexString(), name: job.name, payload: job.payload }, context);
+    await jobs.updateOne(thisAttempt, { $set: { status: "completed" } });
+  } catch (error) {
+    const canRetry = job.attempts < maxAttempts;
+    await jobs.updateOne(thisAttempt, {
+      $set: {
+        status: canRetry ? "pending" : "failed",
+        startAfter: new Date(Date.now() + retryDelayMs),
+        latestFailureReason: error instanceof Error ? error.message : String(error),
+      },
+    });
+  }
 }
 
 export type JobParams = {
@@ -87,7 +122,11 @@ export type WorkOptions = {
   pollingIntervalMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
+  maxDurationMs?: number;
+  rescuerIntervalMs?: number;
 };
+
+type Jobs = Collection<JobDocument>;
 
 type JobDocument = {
   queueName: string;
@@ -96,5 +135,6 @@ type JobDocument = {
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
   startAfter: Date;
+  runningAt?: Date;
   latestFailureReason?: string;
 };
