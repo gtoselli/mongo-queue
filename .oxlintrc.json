@@ -1,10 +1,20 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "vitest"],
+  "jsPlugins": ["eslint-plugin-perfectionist"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
     "perf": "warn"
+  },
+  "rules": {
+    "perfectionist/sort-modules": [
+      "error",
+      {
+        "type": "unsorted",
+        "groups": ["export-function", "function", ["export-type", "export-interface"], ["type", "interface"]]
+      }
+    ]
   },
   "options": {
     "typeAware": true

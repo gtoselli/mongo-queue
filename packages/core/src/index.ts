@@ -1,14 +1,5 @@
 import type { ClientSession, Db } from "mongodb";
 
-export type JobParams = {
-  name: string;
-  payload: unknown;
-};
-
-export type EnqueueOptions = {
-  session: ClientSession;
-};
-
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection("jobs");
 
@@ -22,3 +13,12 @@ export function MongoQueue({ db }: { db: Db }) {
     },
   };
 }
+
+export type JobParams = {
+  name: string;
+  payload: unknown;
+};
+
+export type EnqueueOptions = {
+  session: ClientSession;
+};

@@ -1,6 +1,9 @@
 {
   "name": "@mongo-workflows/core",
   "version": "0.0.0",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -8,19 +11,16 @@
       "default": "./dist/index.js"
     }
   },
-  "files": [
-    "dist"
-  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },
-  "peerDependencies": {
-    "mongodb": "^7.0.0"
-  },
   "devDependencies": {
     "mongodb": "^7.9.1"
+  },
+  "peerDependencies": {
+    "mongodb": "^7.0.0"
   }
 }
