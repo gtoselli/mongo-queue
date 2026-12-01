@@ -89,6 +89,7 @@ const DEFAULT_WORK_OPTIONS = {
   pollingIntervalMs: 1000,
   maxAttempts: 3,
   retryDelayMs: 1000,
+  backoffMultiplier: 2,
   maxDurationMs: 60_000,
   rescueAfterMs: 300_000,
   rescuerIntervalMs: 10_000,
@@ -131,7 +132,7 @@ async function runJob(
   jobs: Jobs,
   job: WithId<JobDocument>,
   handler: JobHandler,
-  { maxAttempts, retryDelayMs, maxDurationMs, onJobFailed }: WorkSettings,
+  { maxAttempts, retryDelayMs, backoffMultiplier, maxDurationMs, onJobFailed }: WorkSettings,
 ) {
   const thisAttempt = { _id: job._id, status: "running" as const, attempts: job.attempts };
   const timeout = new AbortController();
@@ -153,7 +154,11 @@ async function runJob(
     const latestFailureReason = error instanceof Error ? error.message : String(error);
     const retry = job.attempts < maxAttempts;
     const { matchedCount } = await jobs.updateOne(thisAttempt, {
-      $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason },
+      $set: {
+        status: retry ? "pending" : "failed",
+        startAfter: new Date(Date.now() + retryDelayMs * backoffMultiplier ** (job.attempts - 1)),
+        latestFailureReason,
+      },
     });
     if (!retry && matchedCount === 1) await (async () => onJobFailed?.(publicJob, latestFailureReason))().catch(() => {});
   } finally {
@@ -201,6 +206,7 @@ export type WorkOptions = {
   pollingIntervalMs?: number;
   maxAttempts?: number;
   retryDelayMs?: number;
+  backoffMultiplier?: number;
   maxDurationMs?: number;
   rescueAfterMs?: number;
   rescuerIntervalMs?: number;
