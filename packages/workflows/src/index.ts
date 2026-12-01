@@ -1,4 +1,4 @@
-import { type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-workflows/core";
+import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-workflows/core";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ClientSession, type Collection, type Db, ObjectId, type WithId } from "mongodb";
 
@@ -10,15 +10,10 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
   return {
     async initialize() {
       await queue.initialize();
-      await instances.createIndex(
-        { name: 1, idempotencyKey: 1 },
-        { name: "idempotency_keys", unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } },
-        {},
-      );
-      await instances.createIndex(
-        { name: 1, version: 1 },
-        { name: "running_workflows", partialFilterExpression: { status: "running" } },
-        {},
+      await applyMigrations(
+        db,
+        "workflows-schema",
+        MIGRATIONS.map((migrate) => () => migrate(instances)),
       );
       for (const { name, version, steps } of definitions) {
         const stepNames = steps.map((step) => step.name);
@@ -83,6 +78,22 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
       };
     },
   };
+}
+
+const MIGRATIONS = [createIdempotencyKeyIndex, createRunningWorkflowsIndex];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+async function createIdempotencyKeyIndex(instances: Instances) {
+  await instances.createIndex(
+    { name: 1, idempotencyKey: 1 },
+    { name: "idempotency_keys", unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } },
+    {},
+  );
+}
+
+async function createRunningWorkflowsIndex(instances: Instances) {
+  await instances.createIndex({ name: 1, version: 1 }, { name: "running_workflows", partialFilterExpression: { status: "running" } }, {});
 }
 
 async function enqueueStep(

@@ -3,13 +3,14 @@ import { type ClientSession, type Collection, type Db, ObjectId, type WithId } f
 
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection<JobDocument>("jobs");
-  const metadata = db.collection<{ _id: string; version: number }>("queue_metadata");
 
   return {
     async initialize() {
-      const schema = await metadata.findOne({ _id: "schema" });
-      for (const migrate of MIGRATIONS.slice(schema?.version ?? 0)) await migrate(jobs);
-      await metadata.updateOne({ _id: "schema" }, { $max: { version: SCHEMA_VERSION } }, { upsert: true });
+      await applyMigrations(
+        db,
+        "schema",
+        MIGRATIONS.map((migrate) => () => migrate(jobs)),
+      );
     },
 
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
@@ -71,6 +72,13 @@ export function MongoQueue({ db }: { db: Db }) {
       };
     },
   };
+}
+
+export async function applyMigrations(db: Db, schemaName: string, migrations: (() => Promise<void>)[]) {
+  const metadata = db.collection<{ _id: string; version: number }>("queue_metadata");
+  const schema = await metadata.findOne({ _id: schemaName });
+  for (const migrate of migrations.slice(schema?.version ?? 0)) await migrate();
+  await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 
 const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex];
