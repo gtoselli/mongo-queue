@@ -14,7 +14,14 @@
         "type": "unsorted",
         "groups": ["export-function", "function", ["export-type", "export-interface"], ["type", "interface"]]
       }
-    ]
+    ],
+    "no-underscore-dangle": [
+      "error",
+      {
+        "allow": ["_id"]
+      }
+    ],
+    "no-await-in-loop": "off"
   },
   "options": {
     "typeAware": true
