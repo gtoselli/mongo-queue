@@ -14,17 +14,16 @@ export function MongoQueue({ db }: { db: Db }) {
 
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
-      await jobs.insertMany(
-        list.map(({ name, payload, startAfter = new Date() }) => ({
-          queueName,
-          name,
-          payload,
-          status: "pending" as const,
-          attempts: 0,
-          startAfter,
-        })),
+      const { insertedCount, upsertedCount } = await jobs.bulkWrite(
+        list.map(({ name, payload, startAfter = new Date(), idempotencyKey }) => {
+          const job = { payload, status: "pending" as const, attempts: 0, startAfter };
+          if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
+          return { updateOne: { filter: { queueName, name, idempotencyKey }, update: { $setOnInsert: job }, upsert: true } };
+        }),
         { session },
       );
+      const enqueued = insertedCount + upsertedCount;
+      return { enqueued, duplicates: list.length - enqueued };
     },
 
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
@@ -59,7 +58,7 @@ export function MongoQueue({ db }: { db: Db }) {
   };
 }
 
-const MIGRATIONS = [createJobIndexes];
+const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -74,6 +73,14 @@ const DEFAULT_WORK_OPTIONS: Required<WorkOptions> = {
 async function createJobIndexes(jobs: Jobs) {
   await jobs.createIndex({ queueName: 1, startAfter: 1 }, { name: "pending_jobs", partialFilterExpression: { status: "pending" } }, {});
   await jobs.createIndex({ queueName: 1, runningAt: 1 }, { name: "running_jobs", partialFilterExpression: { status: "running" } }, {});
+}
+
+async function createIdempotencyKeyIndex(jobs: Jobs) {
+  await jobs.createIndex(
+    { queueName: 1, name: 1, idempotencyKey: 1 },
+    { name: "idempotency_keys", unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } },
+    {},
+  );
 }
 
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, maxDurationMs }: Required<WorkOptions>) {
@@ -124,6 +131,7 @@ export type JobParams = {
   name: string;
   payload: unknown;
   startAfter?: Date;
+  idempotencyKey?: string;
 };
 
 export type EnqueueOptions = {
@@ -161,4 +169,5 @@ type JobDocument = {
   startAfter: Date;
   runningAt?: Date;
   latestFailureReason?: string;
+  idempotencyKey?: string;
 };

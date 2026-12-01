@@ -40,7 +40,11 @@ describe("initialize the database schema", () => {
     const queue = MongoQueue({ db });
     await queue.initialize();
     await inTransaction(client, async (session) => {
-      await queue.enqueue("emails", { name: "sendOrderConfirmation", payload: { orderNumber: 42 } }, { session });
+      await queue.enqueue(
+        "emails",
+        { name: "sendOrderConfirmation", payload: { orderNumber: 42 }, idempotencyKey: "order-42" },
+        { session },
+      );
     });
     const handled = Promise.withResolvers<void>();
 
