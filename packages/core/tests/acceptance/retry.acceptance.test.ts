@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { type ClientSession, type Db, MongoClient } from "mongodb";
+import type { Db, MongoClient } from "mongodb";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MongoQueue } from "../../src/index.ts";
-
-const MONGO_URI = process.env["MONGO_URI"] ?? "mongodb://localhost:27117/?directConnection=true";
+import { connectMongo, inTransaction, randomDbName } from "./utils.ts";
 
 describe("retry failing jobs", () => {
   let client: MongoClient;
@@ -12,7 +10,7 @@ describe("retry failing jobs", () => {
   let workers: { stop: () => Promise<void> }[];
 
   beforeAll(async () => {
-    client = await MongoClient.connect(MONGO_URI, { serverSelectionTimeoutMS: 2000 });
+    client = await connectMongo();
   });
 
   afterAll(async () => {
@@ -119,11 +117,3 @@ describe("retry failing jobs", () => {
     );
   });
 });
-
-function randomDbName() {
-  return `test_${randomUUID().slice(0, 8)}`;
-}
-
-function inTransaction<T>(client: MongoClient, fn: (session: ClientSession) => Promise<T>) {
-  return client.withSession((session) => session.withTransaction(() => fn(session)));
-}

@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { type ClientSession, type Db, MongoClient } from "mongodb";
+import type { Db, MongoClient } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MongoQueue } from "../../src/index.ts";
-
-const MONGO_URI = process.env["MONGO_URI"] ?? "mongodb://localhost:27117/?directConnection=true";
+import { connectMongo, inTransaction, randomDbName } from "./utils.ts";
 
 describe("enqueue inside a caller-owned transaction", () => {
   let client: MongoClient;
@@ -11,7 +9,7 @@ describe("enqueue inside a caller-owned transaction", () => {
   let queue: ReturnType<typeof MongoQueue>;
 
   beforeAll(async () => {
-    client = await MongoClient.connect(MONGO_URI, { serverSelectionTimeoutMS: 2000 });
+    client = await connectMongo();
   });
 
   afterAll(async () => {
@@ -75,11 +73,3 @@ describe("enqueue inside a caller-owned transaction", () => {
     expect(await db.collection("jobs").countDocuments()).toBe(0);
   });
 });
-
-function randomDbName() {
-  return `test_${randomUUID().slice(0, 8)}`;
-}
-
-function inTransaction<T>(client: MongoClient, fn: (session: ClientSession) => Promise<T>) {
-  return client.withSession((session) => session.withTransaction(() => fn(session)));
-}
