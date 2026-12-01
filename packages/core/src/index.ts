@@ -77,7 +77,7 @@ const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-const DEFAULT_WORK_OPTIONS: Required<WorkOptions> = {
+const DEFAULT_WORK_OPTIONS = {
   pollingIntervalMs: 1000,
   maxAttempts: 3,
   retryDelayMs: 1000,
@@ -99,7 +99,7 @@ async function createIdempotencyKeyIndex(jobs: Jobs) {
   );
 }
 
-async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: Required<WorkOptions>) {
+async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: WorkSettings) {
   await jobs.updateMany({ queueName, status: "running", runningAt: { $lte: new Date(Date.now() - rescueAfterMs) } }, [
     {
       $set: {
@@ -123,7 +123,7 @@ async function runJob(
   jobs: Jobs,
   job: WithId<JobDocument>,
   handler: JobHandler,
-  { maxAttempts, retryDelayMs, maxDurationMs }: Required<WorkOptions>,
+  { maxAttempts, retryDelayMs, maxDurationMs, onJobFailed }: WorkSettings,
 ) {
   const thisAttempt = { _id: job._id, status: "running" as const, attempts: job.attempts };
   const timeout = new AbortController();
@@ -144,9 +144,10 @@ async function runJob(
   } catch (error) {
     const latestFailureReason = error instanceof Error ? error.message : String(error);
     const retry = job.attempts < maxAttempts;
-    await jobs.updateOne(thisAttempt, {
+    const { matchedCount } = await jobs.updateOne(thisAttempt, {
       $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason },
     });
+    if (!retry && matchedCount === 1) await (async () => onJobFailed?.(publicJob, latestFailureReason))().catch(() => {});
   } finally {
     clearTimeout(timer);
   }
@@ -195,7 +196,10 @@ export type WorkOptions = {
   maxDurationMs?: number;
   rescueAfterMs?: number;
   rescuerIntervalMs?: number;
+  onJobFailed?: (job: Job, reason: string) => Promise<void> | void;
 };
+
+type WorkSettings = typeof DEFAULT_WORK_OPTIONS & Pick<WorkOptions, "onJobFailed">;
 
 type Jobs = Collection<JobDocument>;
 
