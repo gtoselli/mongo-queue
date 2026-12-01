@@ -28,16 +28,23 @@ export function MongoQueue({ db }: { db: Db }) {
             await sleep(pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
             continue;
           }
+          const running = { _id: job._id, status: "running" as const };
           try {
-            await handler({ id: job._id.toHexString(), name: job.name, payload: job.payload });
-            await jobs.updateOne({ _id: job._id }, { $set: { status: "completed" } });
+            await handler(
+              { id: job._id.toHexString(), name: job.name, payload: job.payload },
+              {
+                async markAsCompleted(session) {
+                  await jobs.updateOne(running, { $set: { status: "completed" } }, { session });
+                },
+              },
+            );
+            await jobs.updateOne(running, { $set: { status: "completed" } });
           } catch (error) {
             const latestFailureReason = error instanceof Error ? error.message : String(error);
             const retry = job.attempts < maxAttempts;
-            await jobs.updateOne(
-              { _id: job._id },
-              { $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason } },
-            );
+            await jobs.updateOne(running, {
+              $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason },
+            });
           }
         }
       }
@@ -70,7 +77,11 @@ export type Job = {
   payload: unknown;
 };
 
-export type JobHandler = (job: Job) => Promise<void> | void;
+export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
+
+export type JobHandlerContext = {
+  markAsCompleted: (session: ClientSession) => Promise<void>;
+};
 
 export type WorkOptions = {
   pollingIntervalMs?: number;
