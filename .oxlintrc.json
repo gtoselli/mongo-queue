@@ -21,7 +21,8 @@
         "allow": ["_id"]
       }
     ],
-    "no-await-in-loop": "off"
+    "no-await-in-loop": "off",
+    "typescript/no-deprecated": "error"
   },
   "options": {
     "typeAware": true

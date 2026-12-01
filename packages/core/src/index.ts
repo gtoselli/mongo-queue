@@ -3,8 +3,15 @@ import type { ClientSession, Collection, Db, WithId } from "mongodb";
 
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection<JobDocument>("jobs");
+  const metadata = db.collection<{ _id: string; version: number }>("queue_metadata");
 
   return {
+    async initialize() {
+      const schema = await metadata.findOne({ _id: "schema" });
+      for (const migrate of MIGRATIONS.slice(schema?.version ?? 0)) await migrate(jobs);
+      await metadata.updateOne({ _id: "schema" }, { $max: { version: SCHEMA_VERSION } }, { upsert: true });
+    },
+
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
       await jobs.insertMany(
@@ -45,6 +52,10 @@ export function MongoQueue({ db }: { db: Db }) {
   };
 }
 
+const MIGRATIONS = [createJobIndexes];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
 const DEFAULT_WORK_OPTIONS: Required<WorkOptions> = {
   pollingIntervalMs: 1000,
   maxAttempts: 3,
@@ -52,6 +63,11 @@ const DEFAULT_WORK_OPTIONS: Required<WorkOptions> = {
   maxDurationMs: 60_000,
   rescuerIntervalMs: 10_000,
 };
+
+async function createJobIndexes(jobs: Jobs) {
+  await jobs.createIndex({ queueName: 1, startAfter: 1 }, { name: "pending_jobs", partialFilterExpression: { status: "pending" } }, {});
+  await jobs.createIndex({ queueName: 1, runningAt: 1 }, { name: "running_jobs", partialFilterExpression: { status: "running" } }, {});
+}
 
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, maxDurationMs }: Required<WorkOptions>) {
   await jobs.updateMany({ queueName, status: "running", runningAt: { $lte: new Date(Date.now() - maxDurationMs) } }, [
