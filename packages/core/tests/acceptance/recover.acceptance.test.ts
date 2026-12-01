@@ -159,7 +159,7 @@ describe("recover jobs stuck in running", () => {
       }
     };
 
-    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 50 });
+    const firstWorker = queue.work("shipping", handler, { pollingIntervalMs: 10, rescuerIntervalMs: 10, rescueAfterMs: 60_000 });
     workers.push(firstWorker);
     firstWorker.start();
     await firstAttemptStarted.promise;

@@ -7,8 +7,10 @@ export function connectMongo() {
   });
 }
 
+export const TEST_DB_PREFIX = "test_core_";
+
 export function randomDbName() {
-  return `test_${randomUUID().slice(0, 8)}`;
+  return `${TEST_DB_PREFIX}${randomUUID().slice(0, 8)}`;
 }
 
 export function inTransaction<T>(client: MongoClient, fn: (session: ClientSession) => Promise<T>) {
