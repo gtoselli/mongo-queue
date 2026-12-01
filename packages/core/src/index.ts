@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { type ClientSession, type Collection, type Db, ObjectId, type WithId } from "mongodb";
+import { type ClientSession, type Collection, type Db, MongoServerError, ObjectId, type WithId } from "mongodb";
 
 export function MongoQueue({ db }: { db: Db }) {
   const jobs = db.collection<JobDocument>("jobs");
@@ -81,7 +81,7 @@ export async function applyMigrations(db: Db, schemaName: string, migrations: ((
   await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 
-const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex];
+const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -108,6 +108,17 @@ async function createIdempotencyKeyIndex(jobs: Jobs) {
   );
 }
 
+async function orderPendingJobsIndex(jobs: Jobs) {
+  await jobs.createIndex(
+    { queueName: 1, startAfter: 1, _id: 1 },
+    { name: "pending_jobs_in_order", partialFilterExpression: { status: "pending" } },
+    {},
+  );
+  await jobs.dropIndex("pending_jobs").catch((error: unknown) => {
+    if (!(error instanceof MongoServerError) || error.codeName !== "IndexNotFound") throw error;
+  });
+}
+
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: WorkSettings) {
   await jobs.updateMany({ queueName, status: "running", runningAt: { $lte: new Date(Date.now() - rescueAfterMs) } }, [
     {
@@ -124,7 +135,7 @@ function claimJob(jobs: Jobs, queueName: string) {
   return jobs.findOneAndUpdate(
     { queueName, status: "pending", startAfter: { $lte: now } },
     { $set: { status: "running", runningAt: now }, $inc: { attempts: 1 } },
-    { returnDocument: "after" },
+    { sort: { startAfter: 1, _id: 1 }, returnDocument: "after" },
   );
 }
 
