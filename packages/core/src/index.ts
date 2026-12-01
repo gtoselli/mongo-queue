@@ -8,24 +8,37 @@ export function MongoQueue({ db }: { db: Db }) {
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
       await jobs.insertMany(
-        list.map(({ name, payload }) => ({ queueName, name, payload, status: "pending" as const })),
+        list.map(({ name, payload }) => ({ queueName, name, payload, status: "pending" as const, attempts: 0, startAfter: new Date() })),
         { session },
       );
     },
 
-    work(queueName: string, handler: JobHandler, { pollingIntervalMs = 1000 }: WorkOptions = {}) {
+    work(queueName: string, handler: JobHandler, { pollingIntervalMs = 1000, maxAttempts = 3, retryDelayMs = 1000 }: WorkOptions = {}) {
       const stopping = new AbortController();
       let loop: Promise<void> | undefined;
 
       async function run() {
         while (!stopping.signal.aborted) {
-          const job = await jobs.findOneAndUpdate({ queueName, status: "pending" }, { $set: { status: "running" } });
+          const job = await jobs.findOneAndUpdate(
+            { queueName, status: "pending", startAfter: { $lte: new Date() } },
+            { $set: { status: "running" }, $inc: { attempts: 1 } },
+            { returnDocument: "after" },
+          );
           if (!job) {
             await sleep(pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
             continue;
           }
-          await handler({ id: job._id.toHexString(), name: job.name, payload: job.payload });
-          await jobs.updateOne({ _id: job._id }, { $set: { status: "completed" } });
+          try {
+            await handler({ id: job._id.toHexString(), name: job.name, payload: job.payload });
+            await jobs.updateOne({ _id: job._id }, { $set: { status: "completed" } });
+          } catch (error) {
+            const latestFailureReason = error instanceof Error ? error.message : String(error);
+            const retry = job.attempts < maxAttempts;
+            await jobs.updateOne(
+              { _id: job._id },
+              { $set: { status: retry ? "pending" : "failed", startAfter: new Date(Date.now() + retryDelayMs), latestFailureReason } },
+            );
+          }
         }
       }
 
@@ -61,11 +74,16 @@ export type JobHandler = (job: Job) => Promise<void> | void;
 
 export type WorkOptions = {
   pollingIntervalMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
 };
 
 type JobDocument = {
   queueName: string;
   name: string;
   payload: unknown;
-  status: "pending" | "running" | "completed";
+  status: "pending" | "running" | "completed" | "failed";
+  attempts: number;
+  startAfter: Date;
+  latestFailureReason?: string;
 };
