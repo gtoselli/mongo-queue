@@ -76,7 +76,7 @@ describe("run a workflow step by step", () => {
     expect(await db.collection("jobs").countDocuments()).toBe(0);
   });
 
-  it("retries a failing step without running the previous steps again, applying each step's writes exactly once", async () => {
+  it("retries a failing step without running the previous steps again, applying exactly once the writes a step completes with", async () => {
     const calls = { reserveStock: 0, createShipment: 0 };
     const workflows = MongoWorkflows({
       db,
@@ -87,17 +87,23 @@ describe("run a workflow step by step", () => {
           steps: [
             {
               name: "reserveStock",
-              run: async (_input, { session }) => {
+              run: async (_input, { complete }) => {
                 calls.reserveStock++;
-                await db.collection("reservations").insertOne({ orderNumber: 42 }, { session });
+                await inTransaction(client, async (session) => {
+                  await db.collection("reservations").insertOne({ orderNumber: 42 }, { session });
+                  await complete(session);
+                });
               },
             },
             {
               name: "createShipment",
-              run: async (_input, { session }) => {
+              run: async (_input, { complete }) => {
                 calls.createShipment++;
-                await db.collection("shipments").insertOne({ orderNumber: 42 }, { session });
-                if (calls.createShipment === 1) throw new Error("carrier unavailable");
+                await inTransaction(client, async (session) => {
+                  await db.collection("shipments").insertOne({ orderNumber: 42 }, { session });
+                  await complete(session);
+                  if (calls.createShipment === 1) throw new Error("carrier unavailable");
+                });
               },
             },
           ],

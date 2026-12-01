@@ -39,9 +39,12 @@ describe("fail a workflow when a step runs out of attempts", () => {
           steps: [
             {
               name: "reserveStock",
-              run: async (_input, { session }) => {
+              run: async (_input, { complete }) => {
                 calls.reserveStock++;
-                await db.collection("reservations").insertOne({ orderNumber: 42 }, { session });
+                await inTransaction(client, async (session) => {
+                  await db.collection("reservations").insertOne({ orderNumber: 42 }, { session });
+                  await complete(session);
+                });
               },
             },
             {

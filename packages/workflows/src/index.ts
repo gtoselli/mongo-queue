@@ -120,7 +120,7 @@ async function runStep(
   instances: Instances,
   definition: WorkflowDefinition,
   job: Job,
-  { markAsCompleted }: JobHandlerContext,
+  { signal, markAsCompleted }: JobHandlerContext,
 ) {
   const _id = workflowIdOf(job.payload);
   const stepIndex = definition.steps.findIndex((candidate) => candidate.name === job.name);
@@ -128,17 +128,22 @@ async function runStep(
   const nextStep = definition.steps[stepIndex + 1];
   if (!step) throw new Error(`Workflow ${definition.name} version ${definition.version} has no step ${job.name}`);
 
-  await db.client.withSession((session) =>
-    session.withTransaction(async () => {
-      const instance = await instances.findOne({ _id }, { session });
-      if (!instance) throw new Error(`Workflow ${_id.toHexString()} not found`);
+  const instance = await instances.findOne({ _id });
+  if (!instance) throw new Error(`Workflow ${_id.toHexString()} not found`);
 
-      await step.run(instance.input, { session });
-      if (nextStep) await enqueueStep(queue, instances, definition, nextStep, _id, session);
-      else await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
-      await markAsCompleted(session);
-    }),
-  );
+  let completeCalled = false;
+  async function complete(session: ClientSession) {
+    completeCalled = true;
+    if (nextStep) await enqueueStep(queue, instances, definition, nextStep, _id, session);
+    else await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
+    await markAsCompleted(session);
+  }
+
+  await step.run(instance.input, { signal, complete });
+
+  if (!completeCalled) return db.client.withSession((session) => session.withTransaction(() => complete(session)));
+  const [committed] = await queue.getJobs([job.id]);
+  if (committed?.status !== "completed") throw new Error(`Step ${step.name} called complete but its transaction did not commit`);
 }
 
 async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, { name, version }: WorkflowDefinition) {
@@ -186,7 +191,12 @@ export type WorkflowDefinition = {
 
 export type WorkflowStep = {
   name: string;
-  run: (input: unknown, context: { session: ClientSession }) => Promise<void> | void;
+  run: (input: unknown, context: StepContext) => Promise<void> | void;
+};
+
+export type StepContext = {
+  signal: AbortSignal;
+  complete: (session: ClientSession) => Promise<void>;
 };
 
 export type WorkflowWorkOptions = Omit<WorkOptions, "onJobFailed"> & {
