@@ -17,6 +17,9 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
       );
       for (const { name, version, steps } of definitions) {
         const stepNames = steps.map((step) => step.name);
+        const unusable = stepNames.find((stepName) => stepName.includes(".") || stepName.startsWith("$"));
+        if (unusable !== undefined)
+          throw new Error(`Workflow ${name} version ${version} has a step named ${unusable}: names cannot contain "." or start with "$"`);
         const registered = await registry.findOneAndUpdate(
           { _id: `${name}@${version}` },
           { $setOnInsert: { steps: stepNames } },
@@ -45,7 +48,8 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
         );
         if (upsertedCount === 0) return { started: false };
       }
-      await enqueueStep(queue, instances, definition, firstStep, _id, session);
+      const currentJobId = await enqueueStep(queue, definition, firstStep, _id, session);
+      await instances.updateOne({ _id }, { $set: { currentJobId } }, { session });
       return { started: true };
     },
 
@@ -96,14 +100,7 @@ async function createRunningWorkflowsIndex(instances: Instances) {
   await instances.createIndex({ name: 1, version: 1 }, { name: "running_workflows", partialFilterExpression: { status: "running" } }, {});
 }
 
-async function enqueueStep(
-  queue: Queue,
-  instances: Instances,
-  definition: WorkflowDefinition,
-  step: WorkflowStep,
-  _id: ObjectId,
-  session: ClientSession,
-) {
+async function enqueueStep(queue: Queue, definition: WorkflowDefinition, step: WorkflowStep, _id: ObjectId, session: ClientSession) {
   const { jobIds } = await queue.enqueue(
     queueNameOf(definition),
     { name: step.name, payload: { workflowId: _id.toHexString() } },
@@ -111,7 +108,7 @@ async function enqueueStep(
   );
   const [currentJobId] = jobIds;
   if (currentJobId === undefined) throw new Error(`Step ${step.name} of workflow ${_id.toHexString()} was not enqueued`);
-  await instances.updateOne({ _id }, { $set: { currentJobId } }, { session });
+  return currentJobId;
 }
 
 async function runStep(
@@ -131,17 +128,20 @@ async function runStep(
   const instance = await instances.findOne({ _id });
   if (!instance) throw new Error(`Workflow ${_id.toHexString()} not found`);
 
+  const resultField = `results.${step.name}`;
   let completeCalled = false;
-  async function complete(session: ClientSession) {
+  async function complete(session: ClientSession, result?: unknown) {
     completeCalled = true;
-    if (nextStep) await enqueueStep(queue, instances, definition, nextStep, _id, session);
-    else await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
+    const progress = nextStep
+      ? { currentJobId: await enqueueStep(queue, definition, nextStep, _id, session) }
+      : { status: "completed" as const };
+    await instances.updateOne({ _id }, { $set: { ...progress, ...(result !== undefined && { [resultField]: result }) } }, { session });
     await markAsCompleted(session);
   }
 
-  await step.run(instance.input, { signal, complete });
+  const result = await step.run(instance.input, { signal, complete, results: instance.results ?? {} });
 
-  if (!completeCalled) return db.client.withSession((session) => session.withTransaction(() => complete(session)));
+  if (!completeCalled) return db.client.withSession((session) => session.withTransaction(() => complete(session, result)));
   const [committed] = await queue.getJobs([job.id]);
   if (committed?.status !== "completed") throw new Error(`Step ${step.name} called complete but its transaction did not commit`);
 }
@@ -191,12 +191,13 @@ export type WorkflowDefinition = {
 
 export type WorkflowStep = {
   name: string;
-  run: (input: unknown, context: StepContext) => Promise<void> | void;
+  run: (input: unknown, context: StepContext) => unknown;
 };
 
 export type StepContext = {
   signal: AbortSignal;
-  complete: (session: ClientSession) => Promise<void>;
+  results: Record<string, unknown>;
+  complete: (session: ClientSession, result?: unknown) => Promise<void>;
 };
 
 export type WorkflowWorkOptions = Omit<WorkOptions, "onJobFailed"> & {
@@ -217,6 +218,7 @@ type WorkflowDocument = {
   version: number;
   input: unknown;
   status: "running" | "completed" | "failed";
+  results?: Record<string, unknown>;
   currentJobId?: string;
   idempotencyKey?: string;
   failedStep?: string;
