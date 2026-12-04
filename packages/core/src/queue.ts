@@ -1,6 +1,7 @@
 import { type Db, ObjectId, type WithId } from "mongodb";
 import type { EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
 import { DEFAULT_RETENTION_MS } from "./defaults.ts";
+import { tracedEnqueue } from "./telemetry.ts";
 import { type Logger, SILENT_LOGGER } from "./logger.ts";
 import { applyMigrations, MIGRATIONS } from "./migrations.ts";
 import { createWorker } from "./worker.ts";
@@ -20,19 +21,28 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
 
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
-      const { insertedIds, upsertedIds } = await jobs.bulkWrite(
-        list.map(({ name, payload, startAfter = new Date(), idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
-          if (!(retentionMs >= 0)) throw new Error(`Job ${name} has a retentionMs of ${retentionMs}: it cannot be negative`);
-          const job = { payload, status: "pending" as const, attempts: 0, startAfter, retentionMs };
-          if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
-          return { updateOne: { filter: { queueName, name, idempotencyKey }, update: { $setOnInsert: job }, upsert: true } };
-        }),
-        { session },
-      );
-      const jobIds = list.flatMap((_, index) => (insertedIds[index] ?? upsertedIds[index])?.toHexString() ?? []);
-      const result = { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
-      logger.debug("jobs.enqueued", { queueName, ...result });
-      return result;
+      return tracedEnqueue(queueName, list.length, async (traceContext) => {
+        const { insertedIds, upsertedIds } = await jobs.bulkWrite(
+          list.map(({ name, payload, startAfter = new Date(), idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
+            if (!(retentionMs >= 0)) throw new Error(`Job ${name} has a retentionMs of ${retentionMs}: it cannot be negative`);
+            const job = {
+              payload,
+              status: "pending" as const,
+              attempts: 0,
+              startAfter,
+              retentionMs,
+              ...(traceContext && { traceContext }),
+            };
+            if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
+            return { updateOne: { filter: { queueName, name, idempotencyKey }, update: { $setOnInsert: job }, upsert: true } };
+          }),
+          { session },
+        );
+        const jobIds = list.flatMap((_, index) => (insertedIds[index] ?? upsertedIds[index])?.toHexString() ?? []);
+        const result = { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
+        logger.debug("jobs.enqueued", { queueName, ...result });
+        return result;
+      });
     },
 
     async getJobs(ids: string[]): Promise<JobState[]> {

@@ -56,4 +56,5 @@ export type JobDocument = {
   idempotencyKey?: string;
   retentionMs?: number;
   deleteAfter?: Date;
+  traceContext?: Record<string, string>;
 };
