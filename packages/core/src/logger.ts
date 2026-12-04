@@ -1,7 +1,7 @@
 export const SILENT_LOGGER: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
-export type Logger = {
-  [Level in keyof LogEvents]: <Message extends keyof LogEvents[Level]>(message: Message, context: LogEvents[Level][Message]) => void;
+export type Logger<Events extends Record<keyof LogEvents, object> = LogEvents> = {
+  [Level in keyof LogEvents]: (...entry: LogEntryOf<Events[Level]>) => void;
 };
 
 export type LogEvents = {
@@ -26,3 +26,5 @@ export type LogEvents = {
 };
 
 export type JobLogContext = { queueName: string; jobId: string; name: string; attempt: number };
+
+type LogEntryOf<Events> = { [Message in keyof Events]: [message: Message, context: Events[Message]] }[keyof Events];

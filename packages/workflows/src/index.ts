@@ -1,9 +1,20 @@
 import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-queue/core";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ClientSession, type Collection, type Db, MongoServerError, ObjectId } from "mongodb";
+import { SILENT_LOGGER, type WorkflowLogger } from "./logger.ts";
 
-export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflows: WorkflowDefinition[] }) {
-  const queue = MongoQueue({ db });
+export type { WorkflowLogContext, WorkflowLogEvents, WorkflowLogger } from "./logger.ts";
+
+export function MongoWorkflows({
+  db,
+  workflows: definitions,
+  logger = SILENT_LOGGER,
+}: {
+  db: Db;
+  workflows: WorkflowDefinition[];
+  logger?: WorkflowLogger;
+}) {
+  const queue = MongoQueue({ db, logger });
   const instances = db.collection<WorkflowDocument>("workflows");
   const registry = db.collection<{ _id: string; steps: string[]; dependencies?: string[][] }>("workflow_definitions");
 
@@ -14,6 +25,7 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
         db,
         "workflows-schema",
         MIGRATIONS.map((migrate) => () => migrate(instances)),
+        logger,
       );
       for (const definition of definitions) {
         const { name, version, steps } = definition;
@@ -56,22 +68,23 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
       }
       const firstSteps = definition.steps.filter((_, index) => dependenciesOf(definition, index).length === 0);
       await enqueueSteps(queue, definition, firstSteps, _id, session);
+      logger.debug("workflow.started", { workflowId: _id.toHexString(), name, version: definition.version });
       return { started: true };
     },
 
     work({ reconcileIntervalMs = 60_000, ...options }: WorkflowWorkOptions = {}) {
       const stopping = new AbortController();
       const workers = definitions.map((definition) =>
-        queue.work(queueNameOf(definition), (job, context) => runStep(db, queue, instances, definition, job, context), {
+        queue.work(queueNameOf(definition), (job, context) => runStep(db, queue, instances, definition, job, context, logger), {
           ...options,
-          onJobFailed: (job, reason) => failWorkflowsOf(instances, [{ ...job, latestFailureReason: reason }]),
+          onJobFailed: (job, reason) => failWorkflowOf(instances, { ...job, latestFailureReason: reason }, logger),
         }),
       );
       let reconciling: Promise<void> | undefined;
 
       async function reconcile() {
         while (!stopping.signal.aborted) {
-          for (const definition of definitions) await failWorkflowsWithFailedStep(queue, instances, definition);
+          for (const definition of definitions) await failWorkflowsWithFailedStep(queue, instances, definition, logger);
           await sleep(reconcileIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
         }
       }
@@ -129,6 +142,7 @@ async function runStep(
   definition: WorkflowDefinition,
   job: Job,
   { signal, markAsCompleted }: JobHandlerContext,
+  logger: WorkflowLogger,
 ) {
   const _id = workflowIdOf(job.payload);
   const step = definition.steps.find((candidate) => candidate.name === job.name);
@@ -139,6 +153,7 @@ async function runStep(
 
   const stepName = step.name;
   let completeCalled = false;
+  let workflowCompleted = false;
   async function complete(session: ClientSession, result?: unknown) {
     completeCalled = true;
     const current = await instances.findOneAndUpdate(
@@ -153,41 +168,57 @@ async function runStep(
         return dependencies.includes(stepName) && dependencies.every((dependency) => completedSteps.includes(dependency));
       });
       await enqueueSteps(queue, definition, unblockedSteps, _id, session);
-      if (completedSteps.length === definition.steps.length) {
-        await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
-      }
+      workflowCompleted = completedSteps.length === definition.steps.length;
+      if (workflowCompleted) await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
     }
     await markAsCompleted(session);
   }
 
   const result = await step.run(instance.input, { signal, complete, results: instance.results ?? {} });
 
-  if (!completeCalled) return db.client.withSession((session) => session.withTransaction(() => complete(session, result)));
-  const [committed] = await queue.getJobs([job.id]);
-  if (committed?.status !== "completed") throw new Error(`Step ${step.name} called complete but its transaction did not commit`);
+  if (completeCalled) {
+    const [committed] = await queue.getJobs([job.id]);
+    if (committed?.status !== "completed") throw new Error(`Step ${step.name} called complete but its transaction did not commit`);
+  } else {
+    await db.client.withSession((session) => session.withTransaction(() => complete(session, result)));
+  }
+  const logContext = { workflowId: _id.toHexString(), name: definition.name, version: definition.version };
+  logger.debug("step.completed", { ...logContext, step: stepName, jobId: job.id });
+  if (workflowCompleted) logger.info("workflow.completed", logContext);
 }
 
-async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, definition: WorkflowDefinition) {
+async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, definition: WorkflowDefinition, logger: WorkflowLogger) {
   let batch: FailedJob[] = [];
   for await (const job of queue.getFailedJobs(queueNameOf(definition))) {
     batch.push(job);
     if (batch.length < 500) continue;
-    await failWorkflowsOf(instances, batch);
+    await failRunningWorkflowsOf(instances, batch, logger);
     batch = [];
   }
-  await failWorkflowsOf(instances, batch);
+  await failRunningWorkflowsOf(instances, batch, logger);
 }
 
-async function failWorkflowsOf(instances: Instances, failedJobs: FailedJob[]) {
+async function failRunningWorkflowsOf(instances: Instances, failedJobs: FailedJob[], logger: WorkflowLogger) {
   if (failedJobs.length === 0) return;
-  await instances.bulkWrite(
-    failedJobs.map((job) => ({
-      updateOne: {
-        filter: { _id: workflowIdOf(job.payload), status: "running" as const },
-        update: { $set: { status: "failed" as const, failedStep: job.name, failureReason: job.latestFailureReason ?? "" } },
-      },
-    })),
+  const running = await instances
+    .find({ _id: { $in: failedJobs.map((job) => workflowIdOf(job.payload)) }, status: "running" }, { projection: { _id: 1 } })
+    .toArray();
+  for (const { _id } of running) {
+    const job = failedJobs.find((candidate) => workflowIdOf(candidate.payload).equals(_id));
+    if (job) await failWorkflowOf(instances, job, logger);
+  }
+}
+
+async function failWorkflowOf(instances: Instances, job: FailedJob, logger: WorkflowLogger) {
+  const reason = job.latestFailureReason ?? "";
+  const failed = await instances.findOneAndUpdate(
+    { _id: workflowIdOf(job.payload), status: "running" },
+    { $set: { status: "failed", failedStep: job.name, failureReason: reason } },
+    { projection: { name: 1, version: 1 } },
   );
+  if (!failed) return;
+  const { _id, name, version } = failed;
+  logger.error("workflow.failed", { workflowId: _id.toHexString(), name, version, failedStep: job.name, reason });
 }
 
 function checkedDependenciesOf(definition: WorkflowDefinition) {
