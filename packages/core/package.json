@@ -1,13 +1,14 @@
 {
-  "name": "@mongo-workflows/core",
+  "name": "@mongo-queue/core",
   "version": "0.0.0",
+  "description": "A transactional job queue backed by MongoDB.",
   "files": [
     "dist"
   ],
   "type": "module",
   "exports": {
     ".": {
-      "@mongo-workflows/source": "./src/index.ts",
+      "@mongo-queue/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }

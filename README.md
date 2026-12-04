@@ -1,6 +1,6 @@
-# mongo-workflows
+# mongo-queue
 
-Job queue and workflows on top of MongoDB.
+A transactional job queue and workflow engine backed by MongoDB.
 
 ## Test
 

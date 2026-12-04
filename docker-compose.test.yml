@@ -1,4 +1,4 @@
-name: mongo-workflows-test
+name: mongo-queue-test
 
 services:
   mongo:

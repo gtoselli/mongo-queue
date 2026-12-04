@@ -1,4 +1,4 @@
-import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-workflows/core";
+import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-queue/core";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ClientSession, type Collection, type Db, MongoServerError, ObjectId } from "mongodb";
 

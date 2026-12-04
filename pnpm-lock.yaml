@@ -221,7 +221,7 @@ importers:
 
   packages/workflows:
     dependencies:
-      '@mongo-workflows/core':
+      '@mongo-queue/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:

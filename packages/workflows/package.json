@@ -1,6 +1,7 @@
 {
-  "name": "@mongo-workflows/workflows",
+  "name": "@mongo-queue/workflows",
   "version": "0.0.0",
+  "description": "A workflow engine on top of @mongo-queue/core.",
   "files": [
     "dist"
   ],
@@ -18,7 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mongo-workflows/core": "workspace:*"
+    "@mongo-queue/core": "workspace:*"
   },
   "devDependencies": {
     "mongodb": "^7.9.1"

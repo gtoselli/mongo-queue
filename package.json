@@ -1,6 +1,7 @@
 {
-  "name": "mongo-workflows",
+  "name": "mongo-queue",
   "private": true,
+  "description": "A transactional job queue and workflow engine backed by MongoDB.",
   "type": "module",
   "scripts": {
     "build": "pnpm -r run build",
