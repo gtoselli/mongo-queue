@@ -1,11 +1,16 @@
 import { type Db, MongoServerError } from "mongodb";
 import type { Jobs } from "./types.ts";
 import { DEFAULT_RETENTION_MS } from "./defaults.ts";
+import { type Logger, SILENT_LOGGER } from "./logger.ts";
 
-export async function applyMigrations(db: Db, schemaName: string, migrations: (() => Promise<void>)[]) {
+export async function applyMigrations(db: Db, schemaName: string, migrations: (() => Promise<void>)[], logger: Logger = SILENT_LOGGER) {
   const metadata = db.collection<{ _id: string; version: number }>("queue_metadata");
   const schema = await metadata.findOne({ _id: schemaName });
-  for (const migrate of migrations.slice(schema?.version ?? 0)) await migrate();
+  for (const [index, migrate] of migrations.entries()) {
+    if (index < (schema?.version ?? 0)) continue;
+    await migrate();
+    logger.info("migration.applied", { schemaName, version: index + 1 });
+  }
   await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 

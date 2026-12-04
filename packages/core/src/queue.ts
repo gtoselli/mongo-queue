@@ -1,10 +1,11 @@
 import { type Db, ObjectId, type WithId } from "mongodb";
 import type { EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
 import { DEFAULT_RETENTION_MS } from "./defaults.ts";
+import { type Logger, SILENT_LOGGER } from "./logger.ts";
 import { applyMigrations, MIGRATIONS } from "./migrations.ts";
 import { createWorker } from "./worker.ts";
 
-export function MongoQueue({ db }: { db: Db }) {
+export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Logger }) {
   const jobs = db.collection<JobDocument>("jobs");
 
   return {
@@ -13,6 +14,7 @@ export function MongoQueue({ db }: { db: Db }) {
         db,
         "schema",
         MIGRATIONS.map((migrate) => () => migrate(jobs)),
+        logger,
       );
     },
 
@@ -28,7 +30,9 @@ export function MongoQueue({ db }: { db: Db }) {
         { session },
       );
       const jobIds = list.flatMap((_, index) => (insertedIds[index] ?? upsertedIds[index])?.toHexString() ?? []);
-      return { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
+      const result = { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
+      logger.debug("jobs.enqueued", { queueName, ...result });
+      return result;
     },
 
     async getJobs(ids: string[]): Promise<JobState[]> {
@@ -41,7 +45,7 @@ export function MongoQueue({ db }: { db: Db }) {
     },
 
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
-      return createWorker(jobs, queueName, handler, options);
+      return createWorker(jobs, queueName, handler, options, logger);
     },
   };
 }
