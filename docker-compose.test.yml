@@ -3,7 +3,7 @@ name: mongo-workflows-test
 services:
   mongo:
     image: mongo:8
-    command: ["--replSet", "rs0", "--bind_ip_all"]
+    command: ["--replSet", "rs0", "--bind_ip_all", "--setParameter", "ttlMonitorSleepSecs=1"]
     ports:
       - "27117:27017"
     tmpfs:

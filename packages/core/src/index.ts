@@ -16,8 +16,9 @@ export function MongoQueue({ db }: { db: Db }) {
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
       const { insertedIds, upsertedIds } = await jobs.bulkWrite(
-        list.map(({ name, payload, startAfter = new Date(), idempotencyKey }) => {
-          const job = { payload, status: "pending" as const, attempts: 0, startAfter };
+        list.map(({ name, payload, startAfter = new Date(), idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
+          if (!(retentionMs >= 0)) throw new Error(`Job ${name} has a retentionMs of ${retentionMs}: it cannot be negative`);
+          const job = { payload, status: "pending" as const, attempts: 0, startAfter, retentionMs };
           if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
           return { updateOne: { filter: { queueName, name, idempotencyKey }, update: { $setOnInsert: job }, upsert: true } };
         }),
@@ -75,9 +76,11 @@ export async function applyMigrations(db: Db, schemaName: string, migrations: ((
   await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 
-const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex, createFailedJobsIndex];
+const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex, createFailedJobsIndex, expireCompletedJobs];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
+
+const DEFAULT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_WORK_OPTIONS = {
   pollingIntervalMs: 1000,
@@ -117,6 +120,18 @@ async function createFailedJobsIndex(jobs: Jobs) {
   await jobs.createIndex({ queueName: 1 }, { name: "failed_jobs", partialFilterExpression: { status: "failed" } }, {});
 }
 
+async function expireCompletedJobs(jobs: Jobs) {
+  await jobs.createIndex(
+    { deleteAfter: 1 },
+    { name: "expired_jobs", expireAfterSeconds: 0, partialFilterExpression: { status: "completed" } },
+    {},
+  );
+  await jobs.updateMany(
+    { status: "completed", deleteAfter: { $exists: false } },
+    { $set: { deleteAfter: new Date(Date.now() + DEFAULT_RETENTION_MS) } },
+  );
+}
+
 function stateOf(job: WithId<JobDocument>) {
   const state: JobState = { id: job._id.toHexString(), name: job.name, payload: job.payload, status: job.status, attempts: job.attempts };
   if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
@@ -150,12 +165,16 @@ async function runJob(
   { maxAttempts, retryDelayMs, backoffMultiplier, maxDurationMs, onJobFailed }: WorkSettings,
 ) {
   const thisAttempt = { _id: job._id, status: "running" as const, attempts: job.attempts };
+  const retentionMs = job.retentionMs ?? DEFAULT_RETENTION_MS;
+  const completed = () => ({
+    $set: { status: "completed" as const, ...(Number.isFinite(retentionMs) && { deleteAfter: new Date(Date.now() + retentionMs) }) },
+  });
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(new Error(`Job exceeded maxDurationMs of ${maxDurationMs}`)), maxDurationMs);
   const context: JobHandlerContext = {
     signal: timeout.signal,
     async markAsCompleted(session) {
-      const { matchedCount } = await jobs.updateOne(thisAttempt, { $set: { status: "completed" } }, { session });
+      const { matchedCount } = await jobs.updateOne(thisAttempt, completed(), { session });
       if (matchedCount === 0) throw new Error("Job is no longer running this attempt");
     },
   };
@@ -164,7 +183,7 @@ async function runJob(
 
   try {
     await Promise.race([handler(publicJob, context), rejectOnAbort(timeout.signal)]);
-    await jobs.updateOne(thisAttempt, { $set: { status: "completed" } });
+    await jobs.updateOne(thisAttempt, completed());
   } catch (error) {
     const latestFailureReason = error instanceof Error ? error.message : String(error);
     const retry = job.attempts < maxAttempts;
@@ -192,6 +211,7 @@ export type JobParams = {
   payload: unknown;
   startAfter?: Date;
   idempotencyKey?: string;
+  retentionMs?: number;
 };
 
 export type EnqueueOptions = {
@@ -242,4 +262,6 @@ type JobDocument = {
   runningAt?: Date;
   latestFailureReason?: string;
   idempotencyKey?: string;
+  retentionMs?: number;
+  deleteAfter?: Date;
 };
