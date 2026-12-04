@@ -1,0 +1,53 @@
+import { type Db, ObjectId, type WithId } from "mongodb";
+import type { EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
+import { DEFAULT_RETENTION_MS } from "./defaults.ts";
+import { applyMigrations, MIGRATIONS } from "./migrations.ts";
+import { createWorker } from "./worker.ts";
+
+export function MongoQueue({ db }: { db: Db }) {
+  const jobs = db.collection<JobDocument>("jobs");
+
+  return {
+    async initialize() {
+      await applyMigrations(
+        db,
+        "schema",
+        MIGRATIONS.map((migrate) => () => migrate(jobs)),
+      );
+    },
+
+    async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
+      const list = Array.isArray(params) ? params : [params];
+      const { insertedIds, upsertedIds } = await jobs.bulkWrite(
+        list.map(({ name, payload, startAfter = new Date(), idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
+          if (!(retentionMs >= 0)) throw new Error(`Job ${name} has a retentionMs of ${retentionMs}: it cannot be negative`);
+          const job = { payload, status: "pending" as const, attempts: 0, startAfter, retentionMs };
+          if (idempotencyKey === undefined) return { insertOne: { document: { queueName, name, ...job } } };
+          return { updateOne: { filter: { queueName, name, idempotencyKey }, update: { $setOnInsert: job }, upsert: true } };
+        }),
+        { session },
+      );
+      const jobIds = list.flatMap((_, index) => (insertedIds[index] ?? upsertedIds[index])?.toHexString() ?? []);
+      return { enqueued: jobIds.length, duplicates: list.length - jobIds.length, jobIds };
+    },
+
+    async getJobs(ids: string[]): Promise<JobState[]> {
+      const found = await jobs.find({ _id: { $in: ids.map((id) => new ObjectId(id)) } }).toArray();
+      return found.map((job) => stateOf(job));
+    },
+
+    async *getFailedJobs(queueName: string): AsyncGenerator<JobState> {
+      for await (const job of jobs.find({ queueName, status: "failed" })) yield stateOf(job);
+    },
+
+    work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
+      return createWorker(jobs, queueName, handler, options);
+    },
+  };
+}
+
+function stateOf(job: WithId<JobDocument>) {
+  const state: JobState = { id: job._id.toHexString(), name: job.name, payload: job.payload, status: job.status, attempts: job.attempts };
+  if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
+  return state;
+}

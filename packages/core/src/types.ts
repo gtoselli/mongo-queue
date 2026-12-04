@@ -1,0 +1,59 @@
+import type { ClientSession, Collection } from "mongodb";
+
+export type JobParams = {
+  name: string;
+  payload: unknown;
+  startAfter?: Date;
+  idempotencyKey?: string;
+  retentionMs?: number;
+};
+
+export type EnqueueOptions = {
+  session: ClientSession;
+};
+
+export type Job = {
+  id: string;
+  name: string;
+  payload: unknown;
+};
+
+export type JobState = Job & {
+  status: "pending" | "running" | "completed" | "failed";
+  attempts: number;
+  latestFailureReason?: string;
+};
+
+export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
+
+export type JobHandlerContext = {
+  signal: AbortSignal;
+  markAsCompleted: (session: ClientSession) => Promise<void>;
+};
+
+export type WorkOptions = {
+  pollingIntervalMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  backoffMultiplier?: number;
+  maxDurationMs?: number;
+  rescueAfterMs?: number;
+  rescuerIntervalMs?: number;
+  onJobFailed?: (job: Job, reason: string) => Promise<void> | void;
+};
+
+export type Jobs = Collection<JobDocument>;
+
+export type JobDocument = {
+  queueName: string;
+  name: string;
+  payload: unknown;
+  status: "pending" | "running" | "completed" | "failed";
+  attempts: number;
+  startAfter: Date;
+  runningAt?: Date;
+  latestFailureReason?: string;
+  idempotencyKey?: string;
+  retentionMs?: number;
+  deleteAfter?: Date;
+};
