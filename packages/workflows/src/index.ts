@@ -1,11 +1,11 @@
 import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-workflows/core";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type ClientSession, type Collection, type Db, ObjectId, type WithId } from "mongodb";
+import { type ClientSession, type Collection, type Db, MongoServerError, ObjectId } from "mongodb";
 
 export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflows: WorkflowDefinition[] }) {
   const queue = MongoQueue({ db });
   const instances = db.collection<WorkflowDocument>("workflows");
-  const registry = db.collection<{ _id: string; steps: string[] }>("workflow_definitions");
+  const registry = db.collection<{ _id: string; steps: string[]; dependencies?: string[][] }>("workflow_definitions");
 
   return {
     async initialize() {
@@ -15,26 +15,32 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
         "workflows-schema",
         MIGRATIONS.map((migrate) => () => migrate(instances)),
       );
-      for (const { name, version, steps } of definitions) {
+      for (const definition of definitions) {
+        const { name, version, steps } = definition;
         const stepNames = steps.map((step) => step.name);
         const unusable = stepNames.find((stepName) => stepName.includes(".") || stepName.startsWith("$"));
         if (unusable !== undefined)
           throw new Error(`Workflow ${name} version ${version} has a step named ${unusable}: names cannot contain "." or start with "$"`);
+        const dependencies = checkedDependenciesOf(definition);
         const registered = await registry.findOneAndUpdate(
           { _id: `${name}@${version}` },
-          { $setOnInsert: { steps: stepNames } },
+          { $setOnInsert: { steps: stepNames, dependencies } },
           { upsert: true, returnDocument: "after" },
         );
         if (registered?.steps.join() !== stepNames.join()) {
           throw new Error(`Workflow ${name} version ${version} is already registered with different steps`);
+        }
+        const registeredDependencies =
+          registered.dependencies ?? stepNames.map((_, index) => stepNames.slice(Math.max(index - 1, 0), index));
+        if (JSON.stringify(registeredDependencies) !== JSON.stringify(dependencies)) {
+          throw new Error(`Workflow ${name} version ${version} is already registered with different dependencies between its steps`);
         }
       }
     },
 
     async start(name: string, input: unknown, { session, idempotencyKey }: StartOptions) {
       const definition = definitions.filter((candidate) => candidate.name === name).toSorted((a, b) => b.version - a.version)[0];
-      const firstStep = definition?.steps[0];
-      if (!definition || !firstStep) throw new Error(`Workflow ${name} is not registered`);
+      if (!definition) throw new Error(`Workflow ${name} is not registered`);
 
       const _id = new ObjectId();
       const instance = { version: definition.version, input, status: "running" as const };
@@ -48,8 +54,8 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
         );
         if (upsertedCount === 0) return { started: false };
       }
-      const currentJobId = await enqueueStep(queue, definition, firstStep, _id, session);
-      await instances.updateOne({ _id }, { $set: { currentJobId } }, { session });
+      const firstSteps = definition.steps.filter((_, index) => dependenciesOf(definition, index).length === 0);
+      await enqueueSteps(queue, definition, firstSteps, _id, session);
       return { started: true };
     },
 
@@ -58,7 +64,7 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
       const workers = definitions.map((definition) =>
         queue.work(queueNameOf(definition), (job, context) => runStep(db, queue, instances, definition, job, context), {
           ...options,
-          onJobFailed: (job) => failWorkflowsAmong(queue, instances, [{ currentJobId: job.id }]),
+          onJobFailed: (job, reason) => failWorkflowsOf(instances, [{ ...job, latestFailureReason: reason }]),
         }),
       );
       let reconciling: Promise<void> | undefined;
@@ -84,7 +90,7 @@ export function MongoWorkflows({ db, workflows: definitions }: { db: Db; workflo
   };
 }
 
-const MIGRATIONS = [createIdempotencyKeyIndex, createRunningWorkflowsIndex];
+const MIGRATIONS = [createIdempotencyKeyIndex, createRunningWorkflowsIndex, dropRunningWorkflowsIndex];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -100,15 +106,20 @@ async function createRunningWorkflowsIndex(instances: Instances) {
   await instances.createIndex({ name: 1, version: 1 }, { name: "running_workflows", partialFilterExpression: { status: "running" } }, {});
 }
 
-async function enqueueStep(queue: Queue, definition: WorkflowDefinition, step: WorkflowStep, _id: ObjectId, session: ClientSession) {
+async function dropRunningWorkflowsIndex(instances: Instances) {
+  await instances.dropIndex("running_workflows").catch((error: unknown) => {
+    if (!(error instanceof MongoServerError) || error.codeName !== "IndexNotFound") throw error;
+  });
+}
+
+async function enqueueSteps(queue: Queue, definition: WorkflowDefinition, steps: WorkflowStep[], _id: ObjectId, session: ClientSession) {
+  if (steps.length === 0) return;
   const { jobIds } = await queue.enqueue(
     queueNameOf(definition),
-    { name: step.name, payload: { workflowId: _id.toHexString() } },
+    steps.map((step) => ({ name: step.name, payload: { workflowId: _id.toHexString() } })),
     { session },
   );
-  const [currentJobId] = jobIds;
-  if (currentJobId === undefined) throw new Error(`Step ${step.name} of workflow ${_id.toHexString()} was not enqueued`);
-  return currentJobId;
+  if (jobIds.length !== steps.length) throw new Error(`Some steps of workflow ${_id.toHexString()} were not enqueued`);
 }
 
 async function runStep(
@@ -120,22 +131,32 @@ async function runStep(
   { signal, markAsCompleted }: JobHandlerContext,
 ) {
   const _id = workflowIdOf(job.payload);
-  const stepIndex = definition.steps.findIndex((candidate) => candidate.name === job.name);
-  const step = definition.steps[stepIndex];
-  const nextStep = definition.steps[stepIndex + 1];
+  const step = definition.steps.find((candidate) => candidate.name === job.name);
   if (!step) throw new Error(`Workflow ${definition.name} version ${definition.version} has no step ${job.name}`);
 
   const instance = await instances.findOne({ _id });
   if (!instance) throw new Error(`Workflow ${_id.toHexString()} not found`);
 
-  const resultField = `results.${step.name}`;
+  const stepName = step.name;
   let completeCalled = false;
   async function complete(session: ClientSession, result?: unknown) {
     completeCalled = true;
-    const progress = nextStep
-      ? { currentJobId: await enqueueStep(queue, definition, nextStep, _id, session) }
-      : { status: "completed" as const };
-    await instances.updateOne({ _id }, { $set: { ...progress, ...(result !== undefined && { [resultField]: result }) } }, { session });
+    const current = await instances.findOneAndUpdate(
+      { _id },
+      { $addToSet: { completedSteps: stepName }, ...(result !== undefined && { $set: { [`results.${stepName}`]: result } }) },
+      { session, returnDocument: "after" },
+    );
+    const completedSteps = current?.completedSteps ?? [];
+    if (current?.status === "running") {
+      const unblockedSteps = definition.steps.filter((_, index) => {
+        const dependencies = dependenciesOf(definition, index);
+        return dependencies.includes(stepName) && dependencies.every((dependency) => completedSteps.includes(dependency));
+      });
+      await enqueueSteps(queue, definition, unblockedSteps, _id, session);
+      if (completedSteps.length === definition.steps.length) {
+        await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
+      }
+    }
     await markAsCompleted(session);
   }
 
@@ -146,30 +167,60 @@ async function runStep(
   if (committed?.status !== "completed") throw new Error(`Step ${step.name} called complete but its transaction did not commit`);
 }
 
-async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, { name, version }: WorkflowDefinition) {
-  let batch: WithId<WorkflowDocument>[] = [];
-  for await (const instance of instances.find({ name, version, status: "running" })) {
-    batch.push(instance);
+async function failWorkflowsWithFailedStep(queue: Queue, instances: Instances, definition: WorkflowDefinition) {
+  let batch: FailedJob[] = [];
+  for await (const job of queue.getFailedJobs(queueNameOf(definition))) {
+    batch.push(job);
     if (batch.length < 500) continue;
-    await failWorkflowsAmong(queue, instances, batch);
+    await failWorkflowsOf(instances, batch);
     batch = [];
   }
-  await failWorkflowsAmong(queue, instances, batch);
+  await failWorkflowsOf(instances, batch);
 }
 
-async function failWorkflowsAmong(queue: Queue, instances: Instances, running: Pick<WorkflowDocument, "currentJobId">[]) {
-  const jobs = await queue.getJobs(running.flatMap((instance) => instance.currentJobId ?? []));
-  const failedJobs = jobs.filter((job) => job.status === "failed");
+async function failWorkflowsOf(instances: Instances, failedJobs: FailedJob[]) {
   if (failedJobs.length === 0) return;
-
   await instances.bulkWrite(
     failedJobs.map((job) => ({
       updateOne: {
-        filter: { currentJobId: job.id, status: "running" as const },
+        filter: { _id: workflowIdOf(job.payload), status: "running" as const },
         update: { $set: { status: "failed" as const, failedStep: job.name, failureReason: job.latestFailureReason ?? "" } },
       },
     })),
   );
+}
+
+function checkedDependenciesOf(definition: WorkflowDefinition) {
+  const { name, version, steps } = definition;
+  const stepNames = steps.map((step) => step.name);
+  const refuse = (problem: string) => new Error(`Workflow ${name} version ${version} ${problem}`);
+
+  if (steps.length === 0) throw refuse("has no steps");
+  const duplicate = stepNames.find((stepName, index) => stepNames.indexOf(stepName) !== index);
+  if (duplicate !== undefined) throw refuse(`has more than one step named ${duplicate}`);
+
+  const dependencies = steps.map((_, index) => [...new Set(dependenciesOf(definition, index))].toSorted());
+  for (const [index, step] of steps.entries()) {
+    const unknown = dependencies[index]?.find((dependency) => !stepNames.includes(dependency));
+    if (unknown !== undefined) throw refuse(`has step ${step.name} depending on ${unknown}, which is not one of its steps`);
+  }
+
+  const reachable = new Set<string>();
+  for (let size = -1; size !== reachable.size;) {
+    size = reachable.size;
+    for (const [index, step] of steps.entries()) {
+      if (dependencies[index]?.every((dependency) => reachable.has(dependency))) reachable.add(step.name);
+    }
+  }
+  const unreachable = stepNames.filter((stepName) => !reachable.has(stepName));
+  if (unreachable.length > 0) throw refuse(`has steps that can never run because they depend on each other: ${unreachable.join(", ")}`);
+
+  return dependencies;
+}
+
+function dependenciesOf({ steps }: WorkflowDefinition, index: number) {
+  const previousStep = steps[index - 1];
+  return steps[index]?.dependsOn ?? (previousStep ? [previousStep.name] : []);
 }
 
 function queueNameOf({ name, version }: WorkflowDefinition) {
@@ -191,6 +242,7 @@ export type WorkflowDefinition = {
 
 export type WorkflowStep = {
   name: string;
+  dependsOn?: string[];
   run: (input: unknown, context: StepContext) => unknown;
 };
 
@@ -209,6 +261,8 @@ export type StartOptions = {
   idempotencyKey?: string;
 };
 
+type FailedJob = Job & { latestFailureReason?: string };
+
 type Queue = ReturnType<typeof MongoQueue>;
 
 type Instances = Collection<WorkflowDocument>;
@@ -219,7 +273,7 @@ type WorkflowDocument = {
   input: unknown;
   status: "running" | "completed" | "failed";
   results?: Record<string, unknown>;
-  currentJobId?: string;
+  completedSteps?: string[];
   idempotencyKey?: string;
   failedStep?: string;
   failureReason?: string;
