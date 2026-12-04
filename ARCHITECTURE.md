@@ -1,0 +1,107 @@
+# Architecture
+
+Two packages, one on top of the other:
+
+- **core** is a job queue: you enqueue a job, a worker runs it.
+- **workflows** runs a list of steps in the right order. Each step is a job of the queue.
+
+Everything is stored in MongoDB. There is no other moving part.
+
+```mermaid
+flowchart LR
+  app[Your application] -->|start| workflows
+  app -->|enqueue| core
+  workflows -->|one job per step| core
+  core --> jobs[(jobs)]
+  workflows --> instances[(workflows)]
+  workflows --> definitions[(workflow_definitions)]
+```
+
+## Entities
+
+| Entity              | Where it lives                    | What it is                                                                |
+| ------------------- | --------------------------------- | ------------------------------------------------------------------------- |
+| Job                 | `jobs` collection                 | Something to do once: a queue name, a name, a payload and a status.       |
+| Queue               | the `queueName` of a job          | A name that groups jobs. It is not stored anywhere else.                  |
+| Worker              | your process                      | A loop that takes the jobs of one queue and passes them to a handler.     |
+| Workflow definition | your code                         | A name, a version and a list of steps. Each step has a `run` function.    |
+| Registered version  | `workflow_definitions` collection | The step names and dependencies of a version, so that they cannot change. |
+| Workflow            | `workflows` collection            | One run of a definition: its input, its status and the results so far.    |
+
+The `queue_metadata` collection only remembers which migrations were applied.
+
+## The life of a job
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: enqueue
+  pending --> running: a worker claims it
+  running --> completed: the handler returns
+  running --> pending: the handler fails, attempts left
+  running --> failed: the handler fails, no attempts left
+  completed --> [*]: deleted after its retention
+```
+
+1. **Enqueue.** The job is written as `pending` inside your transaction: if your transaction aborts, the job never existed. With an `idempotencyKey`, a second enqueue of the same job is ignored.
+2. **Claim.** A worker takes the pending job that has been due for the longest, marks it `running` and counts one more attempt. Two workers never get the same job.
+3. **Run.** The handler receives the job. If it takes longer than `maxDurationMs`, the attempt counts as failed.
+4. **Outcome.**
+   - It returns: the job is `completed`.
+   - It throws and there are attempts left: the job goes back to `pending`, to start after a delay that doubles at every failure.
+   - It throws on the last attempt: the job is `failed` and `onJobFailed` is called.
+5. **Clean up.** A completed job is deleted by MongoDB once its retention (30 days by default) has passed. A failed job is kept.
+
+If a worker dies in the middle of a job, the job stays `running`. Every worker also looks for jobs that have been running for longer than `rescueAfterMs` and puts them back to `pending`, or to `failed` if they have no attempts left.
+
+A worker handles one job at a time. To do more in parallel, start more workers.
+
+## The life of a workflow
+
+A definition lists the steps. A step runs after the step before it, unless it says what it depends on:
+
+```mermaid
+flowchart LR
+  reserveStock --> createShipment
+  chargeCard --> createShipment
+  createShipment --> notifyCustomer
+```
+
+Here `reserveStock` and `chargeCard` depend on nothing and run together, `createShipment` waits for both, and `notifyCustomer` comes last.
+
+```mermaid
+sequenceDiagram
+  participant App as Your application
+  participant W as workflows
+  participant Q as jobs
+  participant Worker
+  App->>W: start("shipOrder", input)
+  W->>Q: enqueue reserveStock, chargeCard
+  Worker->>Q: claim reserveStock
+  Worker->>W: reserveStock done, save its result
+  Note over W,Q: createShipment still waits for chargeCard
+  Worker->>Q: claim chargeCard
+  Worker->>W: chargeCard done, save its result
+  W->>Q: enqueue createShipment
+  Worker->>Q: claim createShipment
+  W->>Q: enqueue notifyCustomer
+  Worker->>Q: claim notifyCustomer
+  Worker->>W: all steps done, workflow completed
+```
+
+1. **Start.** Inside your transaction, a workflow is written as `running` and the steps that depend on nothing are enqueued. The newest version of the definition is used.
+2. **Run a step.** The worker reads the workflow and calls `run` with the input and the results of the steps completed so far.
+3. **Complete a step.** In a single transaction: the step is added to the completed ones, its result is saved, the steps that were only waiting for it are enqueued, and its job is marked `completed`. When every step is completed, the workflow is `completed`.
+4. **Fail.** A step is retried like any job. When its job is `failed`, the workflow becomes `failed` with the step and the reason. The steps already running finish, but no new step starts.
+
+```mermaid
+stateDiagram-v2
+  [*] --> running: start
+  running --> completed: every step is completed
+  running --> failed: a step has no attempts left
+```
+
+A step can also save its own data and complete itself in the same transaction, by calling `complete(session, result)`: its data and the progress of the workflow are then committed together, or not at all.
+
+## Versions
+
+Each version of a definition has its own queue (`workflow:shipOrder:1`). A workflow keeps the version it started with, so workflows in flight are not affected when a new version is deployed, as long as a process that knows the old version is still working.
