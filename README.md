@@ -1,8 +1,92 @@
 # mongo-queue
 
+![Pixel art of a mountain valley at sunrise, with a river running through a pine forest](docs/banner.jpeg)
+
 A transactional job queue and workflow engine backed by MongoDB.
 
-## Test
+```ts
+import { MongoQueue } from "@mongo-queue/core";
+
+const queue = MongoQueue({ db });
+await queue.initialize();
+
+await client.withSession((session) =>
+  session.withTransaction(async () => {
+    await db.collection("orders").insertOne({ orderNumber: 42 }, { session });
+    await queue.enqueue("emails", { name: "sendOrderConfirmation", payload: { orderNumber: 42 } }, { session });
+  }),
+);
+
+queue.work("emails", async (job) => sendEmail(job.payload)).start();
+```
+
+## Why
+
+mongo-queue keeps the jobs in the same database as your data, and you enqueue a job in the same transaction that writes your data. The two can never disagree: if the transaction commits, the job will run; if it aborts, the job never existed; and no worker sees the job before the commit.
+
+So there is no order saved without its confirmation email, and no email sent for an order that was rolled back.
+
+This is the [transactional outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html), with the queue itself as the outbox: there is no outbox collection to write to and no relay to move messages into a broker. There is nothing else to run, only the MongoDB you already have.
+
+## Workflows
+
+A workflow is a list of steps, each one a job. A step runs after the step before it, unless it says what it depends on: steps that do not depend on each other run together.
+
+```ts
+import { MongoWorkflows } from "@mongo-queue/workflows";
+
+const workflows = MongoWorkflows({
+  db,
+  workflows: [
+    {
+      name: "shipOrder",
+      version: 1,
+      steps: [
+        { name: "reserveStock", run: (order) => reserveStock(order) },
+        { name: "chargeCard", dependsOn: [], run: (order) => chargeCard(order) },
+        {
+          name: "createShipment",
+          dependsOn: ["reserveStock", "chargeCard"],
+          run: (order, { results }) => createShipment(order, results),
+        },
+        { name: "notifyCustomer", run: (order, { results }) => notifyCustomer(order, results) },
+      ],
+    },
+  ],
+});
+await workflows.initialize();
+
+await client.withSession((session) => session.withTransaction(() => workflows.start("shipOrder", { orderNumber: 42 }, { session })));
+
+workflows.work().start();
+```
+
+What a step returns is saved and passed to the following steps. A step that fails is retried; when it runs out of attempts the workflow is marked as failed, with the step and the reason.
+
+## Features
+
+- Jobs and workflows are created inside your transaction.
+- Retries with exponential backoff, and a time limit for each attempt.
+- Jobs left running by a worker that died are picked up again.
+- Idempotency keys: enqueue or start twice, run once.
+- Jobs can be scheduled to start later, and are delivered in order.
+- A handler can complete its job in the same transaction as its own writes, so they happen exactly once.
+- Completed jobs are deleted after a retention, 30 days by default.
+- Workflow steps can run in parallel and depend on each other.
+- Workflow definitions are versioned: workflows in flight keep the version they started with.
+
+## Requirements
+
+- Node.js 24 or later.
+- MongoDB running as a replica set, which transactions need.
+
+The packages are not published to npm yet, and the API can still change.
+
+## How it works
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the entities and the life of a job and of a workflow.
+
+## Development
 
 Start MongoDB, then run the tests:
 
