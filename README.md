@@ -28,6 +28,18 @@ So there is no order saved without its confirmation email, and no email sent for
 
 This is the [transactional outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html), with the queue itself as the outbox: there is no outbox collection to write to and no relay to move messages into a broker. There is nothing else to run, only the MongoDB you already have.
 
+## Why not RabbitMQ, SQS or Kafka
+
+A broker is a second system next to your database, and a write cannot be committed to both at once. If you save the order and then publish the message, a crash in between loses the message; the other way round, you publish a message for an order that was never saved. The usual fix is an outbox table and a relay that moves its rows to the broker, which is a queue in your database anyway.
+
+A broker is also one more thing to run, secure, monitor and pay for. With mongo-queue a job is a document: you can query it, see why it failed and back it up with everything else.
+
+Use a broker when you need what a database queue is not good at:
+
+- very high throughput: mongo-queue polls the database, and a worker runs one job at a time;
+- many independent consumers of the same message, or replaying past messages, which is what Kafka is for;
+- messages between services that do not share a database.
+
 ## Workflows
 
 A workflow is a list of steps, each one a job. A step runs after the step before it, unless it says what it depends on: steps that do not depend on each other run together.
