@@ -1,4 +1,5 @@
 import { applyMigrations, type Job, type JobHandlerContext, MongoQueue, type WorkOptions } from "@mongo-queue/core";
+import { trace } from "@opentelemetry/api";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ClientSession, type Collection, type Db, MongoServerError, ObjectId } from "mongodb";
 import { SILENT_LOGGER, type WorkflowLogger } from "./logger.ts";
@@ -145,6 +146,11 @@ async function runStep(
   logger: WorkflowLogger,
 ) {
   const _id = workflowIdOf(job.payload);
+  trace.getActiveSpan()?.setAttributes({
+    "mongo_queue.workflow.id": _id.toHexString(),
+    "mongo_queue.workflow.name": definition.name,
+    "mongo_queue.workflow.version": definition.version,
+  });
   const step = definition.steps.find((candidate) => candidate.name === job.name);
   if (!step) throw new Error(`Workflow ${definition.name} version ${definition.version} has no step ${job.name}`);
 
