@@ -29,17 +29,11 @@ export function MongoQueue({ db }: { db: Db }) {
 
     async getJobs(ids: string[]): Promise<JobState[]> {
       const found = await jobs.find({ _id: { $in: ids.map((id) => new ObjectId(id)) } }).toArray();
-      return found.map((job) => {
-        const state: JobState = {
-          id: job._id.toHexString(),
-          name: job.name,
-          payload: job.payload,
-          status: job.status,
-          attempts: job.attempts,
-        };
-        if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
-        return state;
-      });
+      return found.map((job) => stateOf(job));
+    },
+
+    async *getFailedJobs(queueName: string): AsyncGenerator<JobState> {
+      for await (const job of jobs.find({ queueName, status: "failed" })) yield stateOf(job);
     },
 
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
@@ -81,7 +75,7 @@ export async function applyMigrations(db: Db, schemaName: string, migrations: ((
   await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 
-const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex];
+const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex, createFailedJobsIndex];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -117,6 +111,16 @@ async function orderPendingJobsIndex(jobs: Jobs) {
   await jobs.dropIndex("pending_jobs").catch((error: unknown) => {
     if (!(error instanceof MongoServerError) || error.codeName !== "IndexNotFound") throw error;
   });
+}
+
+async function createFailedJobsIndex(jobs: Jobs) {
+  await jobs.createIndex({ queueName: 1 }, { name: "failed_jobs", partialFilterExpression: { status: "failed" } }, {});
+}
+
+function stateOf(job: WithId<JobDocument>) {
+  const state: JobState = { id: job._id.toHexString(), name: job.name, payload: job.payload, status: job.status, attempts: job.attempts };
+  if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
+  return state;
 }
 
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: WorkSettings) {

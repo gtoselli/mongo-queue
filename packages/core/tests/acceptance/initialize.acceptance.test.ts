@@ -36,7 +36,7 @@ describe("initialize the database schema", () => {
     expect(await secondaryIndexes()).toEqual([]);
   });
 
-  it("serves the worker's queries from indexes", async () => {
+  it("serves the queries of the worker and of the failed jobs lookup from indexes", async () => {
     const queue = MongoQueue({ db });
     await queue.initialize();
     await inTransaction(client, async (session) => {
@@ -52,6 +52,7 @@ describe("initialize the database schema", () => {
     worker.start();
     await handled.promise;
     await worker.stop();
+    await queue.getFailedJobs("emails").next();
 
     const indexes = await secondaryIndexes();
     expect(indexes).not.toEqual([]);
