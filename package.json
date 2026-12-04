@@ -12,7 +12,8 @@
     "lint:check": "oxlint",
     "lint:fix": "oxlint --fix",
     "format:check": "oxfmt --check",
-    "format:fix": "oxfmt"
+    "format:fix": "oxfmt",
+    "bench": "pnpm --filter @mongo-queue/core run bench"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

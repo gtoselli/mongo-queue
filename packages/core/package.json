@@ -17,7 +17,9 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "node benchmarks/run.ts",
+    "bench:scaling": "node benchmarks/scaling.ts"
   },
   "devDependencies": {
     "@opentelemetry/api": "~1.9.1",
