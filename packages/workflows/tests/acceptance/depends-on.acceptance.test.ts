@@ -152,10 +152,6 @@ describe("run a step once the steps it depends on are completed", () => {
     expect(started).toEqual(["reserveStock", "chargeCard", "createShipment"]);
   });
 
-  function shipOrder(steps: { name: string; dependsOn?: string[] }[]) {
-    return MongoWorkflows({ db, workflows: [{ name: "shipOrder", version: 1, steps: steps.map((step) => ({ ...step, run: () => {} })) }] });
-  }
-
   it("refuses to initialize a workflow with a step that depends on a step it does not have", async () => {
     const workflows = shipOrder([{ name: "reserveStock" }, { name: "createShipment", dependsOn: ["chargeCard"] }]);
 
@@ -215,4 +211,8 @@ describe("run a step once the steps it depends on are completed", () => {
       /different dependencies/,
     );
   });
+
+  function shipOrder(steps: { name: string; dependsOn?: string[] }[]) {
+    return MongoWorkflows({ db, workflows: [{ name: "shipOrder", version: 1, steps: steps.map((step) => ({ ...step, run: () => {} })) }] });
+  }
 });
