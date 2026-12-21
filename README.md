@@ -34,7 +34,9 @@ This is the [transactional outbox pattern](https://microservices.io/patterns/dat
 
 A broker is a second system next to your database, and a write cannot be committed to both at once. If you save the order and then publish the message, a crash in between loses the message; the other way round, you publish a message for an order that was never saved. The usual fix is an outbox table and a relay that moves its rows to the broker, which is a queue in your database anyway.
 
-A broker is also one more thing to run, secure, monitor and pay for. With mongo-queue a job is a document: you can query it, see why it failed and back it up with everything else.
+A broker is also one more thing to run, secure, monitor and pay for. With mongo-queue a job is a document: you can query it, see why each attempt failed, retry it by hand and back it up with everything else.
+
+A broker also only moves messages: to run several steps in order you still have to keep track of where each run is, in your database.
 
 Use a broker when you need what a database queue is not good at:
 
