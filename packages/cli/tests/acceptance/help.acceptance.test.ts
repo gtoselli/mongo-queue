@@ -16,7 +16,7 @@ describe("show how to use the command line", () => {
   });
 
   it("is documented in the README with the same list of commands it prints", async () => {
-    const readme = await readFile(new URL("../../../../README.md", import.meta.url), "utf8");
+    const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
 
     const { stdout } = await runCli(randomConfigPath());
 

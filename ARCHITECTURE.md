@@ -7,7 +7,7 @@ Two packages, one on top of the other:
 
 Everything is stored in MongoDB. There is no other moving part.
 
-A third package, **cli**, is a command line to look at the jobs and retry the failed ones. It reads and writes the same collections, so it only needs access to MongoDB.
+A third package, **cli**, is a [command line](packages/cli/README.md) to look at the jobs and the workflows, and to retry the failed jobs. It reads and writes the same collections, so it only needs access to MongoDB.
 
 ```mermaid
 flowchart LR
@@ -190,33 +190,7 @@ stateDiagram-v2
 
 A step can also save its own data and complete itself in the same transaction, by calling `complete(session, result)`: its data and the progress of the workflow are then committed together, or not at all.
 
-### Looking at a workflow
-
-The command line reads the workflows from the same collections:
-
-```sh
-mongo-queue workflows list
-mongo-queue workflows list --status running --name shipOrder
-mongo-queue workflows show 6b2900cb5c5cfb62a5e20c89
-```
-
-`workflows list` shows the failed workflows unless told otherwise, with the step that failed and why. `workflows show` prints one line for each step, with what it did and after which steps it runs:
-
-```
-Steps:
-STEP            STATUS       RAN    ATTEMPTS  AFTER                     JOB ID
-reserveStock    completed    1.2s          1                            6b2900cb5c5cfb62a5e20c8a
-chargeCard      completed    700ms         1                            6b2900cb5c5cfb62a5e20c8b
-createShipment  failed       2.0s          3  chargeCard, reserveStock  6b2900cb5c5cfb62a5e20c8c
-notifyCustomer  not started                   createShipment
-
-Failed at createShipment: Provider is down
-See its attempts with: mongo-queue jobs show 6b2900cb5c5cfb62a5e20c8c
-```
-
-A step with nothing under `AFTER` starts at once. The last line is there only for a failed workflow: each step is a job, and `jobs show` prints the attempts of that job one by one.
-
-Two indexes exist only for these commands: one on the failed workflows, and one on the `workflowId` in the payload of the jobs, to find the jobs of the steps of a workflow.
+The command line shows the failed workflows and the steps of one workflow. Two indexes exist only for that: one on the failed workflows, and one on the `workflowId` in the payload of the jobs, to find the jobs of the steps of a workflow.
 
 ## Versions
 
