@@ -4,6 +4,8 @@
 
 A transactional job queue and workflow engine backed by MongoDB.
 
+[![CI](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml)
+
 ```ts
 import { MongoQueue } from "@mongo-queue/core";
 
