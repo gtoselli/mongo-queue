@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Job queue (`packages/core`, `MongoQueue`) and workflows (`packages/workflows`, `MongoWorkflows`) on MongoDB.
+Job queue (`packages/core`, `MongoQueue`), workflows (`packages/workflows`, `MongoWorkflows`) and a command line (`packages/cli`, `mongo-queue`) on MongoDB.
 
 ## How we work
 

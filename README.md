@@ -75,6 +75,36 @@ workflows.work().start();
 
 What a step returns is saved and passed to the following steps. A step that fails is retried; when it runs out of attempts the workflow is marked as failed, with the step and the reason.
 
+## Command line
+
+A command line to look after the queues from your terminal. It needs nothing deployed: only access to MongoDB.
+
+Save each server and database once, under a name, then pick the one to work on:
+
+```sh
+mongo-queue context add acme-prod --uri "mongodb+srv://…" --db acme
+mongo-queue context add globex-prod --uri "mongodb+srv://…" --db globex
+mongo-queue context use acme-prod
+
+mongo-queue status
+mongo-queue status --context globex-prod
+```
+
+`status` shows how many jobs each queue has, by status:
+
+```
+Context: acme-prod (database acme)
+Schema version: 5
+
+QUEUE     PENDING  RUNNING  COMPLETED  FAILED
+emails          5        0        120       1
+invoices        1        0         48       0
+```
+
+The contexts are kept in `~/.config/mongo-queue/config.json`, readable only by you: like `~/.kube/config`, it holds the connection strings as they are, passwords included.
+
+Until the packages are published, run it from this repository with `pnpm cli` in place of `mongo-queue`.
+
 ## Features
 
 - Jobs and workflows are created inside your transaction.
