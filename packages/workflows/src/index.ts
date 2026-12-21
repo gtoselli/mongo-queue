@@ -29,7 +29,10 @@ export function MongoWorkflows({
         logger,
       );
       for (const definition of definitions) {
-        const { name, version, steps } = definition;
+        const { name, version, steps, finishWithinMs } = definition;
+        if (finishWithinMs !== undefined && !(finishWithinMs > 0)) {
+          throw new Error(`Workflow ${name} version ${version} has a finishWithinMs of ${finishWithinMs}: it must be more than 0`);
+        }
         const stepNames = steps.map((step) => step.name);
         const unusable = stepNames.find((stepName) => stepName.includes(".") || stepName.startsWith("$"));
         if (unusable !== undefined)
@@ -54,7 +57,14 @@ export function MongoWorkflows({
       if (!definition) throw new Error(`Workflow ${name} is not registered`);
 
       const _id = new ObjectId();
-      const instance = { version: definition.version, input, status: "running" as const, startedAt: new Date() };
+      const startedAt = new Date();
+      const instance = {
+        version: definition.version,
+        input,
+        status: "running" as const,
+        startedAt,
+        ...timeToFinish(definition.finishWithinMs, startedAt),
+      };
       if (idempotencyKey === undefined) {
         await instances.insertOne({ _id, name, ...instance }, { session });
       } else {
@@ -91,6 +101,9 @@ export function MongoWorkflows({
             { session },
           );
           if (!failed) return { retried: false };
+          if (failed.finishWithinMs !== undefined) {
+            await instances.updateOne({ _id }, { $set: timeToFinish(failed.finishWithinMs, new Date()) }, { session });
+          }
           const registered = await registry.findOne({ _id: `${failed.name}@${failed.version}` }, { session });
           if (!registered) throw new Error(`Workflow ${failed.name} version ${failed.version} is not registered`);
 
@@ -110,6 +123,9 @@ export function MongoWorkflows({
               dependencies[index]?.every((dependency) => completedSteps.includes(dependency)),
           );
           await enqueueSteps(queue, failed, leftBehind, _id, session);
+          if (completedSteps.length === registered.steps.length) {
+            await instances.updateOne({ _id }, { $set: { status: "completed", finishedAt: new Date() } }, { session });
+          }
           return { retried: true };
         }),
       );
@@ -128,6 +144,7 @@ export function MongoWorkflows({
       async function reconcile() {
         while (!stopping.signal.aborted) {
           for (const definition of definitions) await failWorkflowsWithFailedStep(queue, instances, definition, logger);
+          await failWorkflowsOutOfTime(instances, logger);
           await sleep(reconcileIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
         }
       }
@@ -152,6 +169,7 @@ const MIGRATIONS: ((instances: Instances, db: Db) => Promise<void>)[] = [
   dropRunningWorkflowsIndex,
   createFailedWorkflowsIndex,
   createWorkflowStepsIndex,
+  createDeadlinesIndex,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -186,6 +204,14 @@ async function createWorkflowStepsIndex(_instances: Instances, db: Db) {
       { name: "workflow_steps", partialFilterExpression: { "payload.workflowId": { $exists: true } } },
       {},
     );
+}
+
+async function createDeadlinesIndex(instances: Instances) {
+  await instances.createIndex(
+    { deadline: 1 },
+    { name: "deadlines", partialFilterExpression: { status: "running", deadline: { $exists: true } } },
+    {},
+  );
 }
 
 async function enqueueSteps(queue: Queue, version: WorkflowVersion, steps: string[], _id: ObjectId, session: ClientSession) {
@@ -295,6 +321,26 @@ async function failWorkflowOf(instances: Instances, job: FailedJob, logger: Work
   logger.error("workflow.failed", { workflowId: _id.toHexString(), name, version, failedStep: job.name, reason });
 }
 
+async function failWorkflowsOutOfTime(instances: Instances, logger: WorkflowLogger) {
+  for (;;) {
+    const now = new Date();
+    const running = await instances.findOne({ status: "running", deadline: { $lte: now } }, { projection: { deadline: 1 } });
+    if (!running) return;
+    const reason = `Did not finish in time: its deadline was ${running.deadline?.toISOString()}`;
+    const failed = await instances.findOneAndUpdate(
+      { _id: running._id, status: "running", deadline: { $lte: now } },
+      { $set: { status: "failed", failureReason: reason, finishedAt: now } },
+      { projection: { name: 1, version: 1 } },
+    );
+    if (failed)
+      logger.error("workflow.failed", { workflowId: failed._id.toHexString(), name: failed.name, version: failed.version, reason });
+  }
+}
+
+function timeToFinish(finishWithinMs: number | undefined, from: Date) {
+  return finishWithinMs === undefined ? {} : { finishWithinMs, deadline: new Date(from.getTime() + finishWithinMs) };
+}
+
 function checkedDependenciesOf(definition: WorkflowDefinition) {
   const { name, version, steps } = definition;
   const stepNames = steps.map((step) => step.name);
@@ -346,6 +392,7 @@ function workflowIdOf(payload: unknown) {
 export type WorkflowDefinition = {
   name: string;
   version: number;
+  finishWithinMs?: number;
   steps: WorkflowStep[];
 };
 
@@ -387,6 +434,8 @@ type WorkflowDocument = {
   status: "running" | "completed" | "failed";
   startedAt: Date;
   finishedAt?: Date;
+  finishWithinMs?: number;
+  deadline?: Date;
   manualRetries?: Date[];
   results?: Record<string, unknown>;
   completedSteps?: string[];

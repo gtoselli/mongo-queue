@@ -142,10 +142,13 @@ stateDiagram-v2
   [*] --> running: start
   running --> completed: every step is completed
   running --> failed: a step has no attempts left
+  running --> failed: its time to finish has passed
   failed --> running: retried by hand
 ```
 
 A workflow remembers when it was started (`startedAt`) and when it was completed or failed (`finishedAt`).
+
+A definition can give its workflows a time to finish within. The workflow then keeps its `deadline`, and the workers, once a minute, fail the workflows still `running` after it: an index on the deadlines of the running workflows finds them. No step is the failed one.
 
 ### Retrying a failed workflow
 
@@ -154,6 +157,8 @@ A `failed` workflow stays there until someone retries it, with `retry` or from t
 - the workflow goes back to `running`, no longer finished, and forgets the step that failed and why;
 - the failed jobs of its steps are retried, so each gets one more attempt;
 - the steps that were left behind are enqueued. A step is left behind when the last step it waited for finished after the workflow had failed: nothing new starts in a failed workflow, so that step was never enqueued.
+
+A workflow with a time to finish within gets a new deadline, counted from the retry. If all its steps had finished after the first deadline, it is `completed` at once.
 
 The times of the retries are kept in `manualRetries`, as for a job. The steps and their dependencies are read from `workflow_definitions`, so a process that does not know the definition, like the command line, can retry a workflow.
 

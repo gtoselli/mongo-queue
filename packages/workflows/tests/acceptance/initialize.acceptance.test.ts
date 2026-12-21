@@ -58,6 +58,7 @@ describe("initialize the workflows schema", () => {
     const indexes = await secondaryIndexes();
     expect(indexes).not.toEqual([]);
     expect(indexes.filter((index) => index.uses === 0)).toEqual([{ name: "failed_workflows", uses: 0 }]);
+    expect(indexes.map((index) => index.name)).toContain("deadlines");
   });
 
   it("creates the indexes that the command line reads the failed workflows and the steps of a workflow from", async () => {

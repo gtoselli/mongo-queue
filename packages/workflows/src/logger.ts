@@ -14,7 +14,7 @@ export type WorkflowLogEvents = {
   };
   warn: object;
   error: {
-    "workflow.failed": WorkflowLogContext & { failedStep: string; reason: string };
+    "workflow.failed": WorkflowLogContext & { failedStep?: string; reason: string };
   };
 };
 

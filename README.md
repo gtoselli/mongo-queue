@@ -107,8 +107,11 @@ All the commands, with what they print, are in the [README of the command line](
 - Jobs can be scheduled to start later, and are delivered in order.
 - A handler can complete its job in the same transaction as its own writes, so they happen exactly once.
 - Completed jobs are deleted after a retention, 30 days by default.
+- A failed job is kept with the reason of each attempt, and can be retried.
 - Workflow steps can run in parallel and depend on each other.
 - Workflow definitions are versioned: workflows in flight keep the version they started with.
+- A failed workflow can be retried: it goes on from the step that failed.
+- A workflow can have a time to finish within, and fails when it has passed.
 
 ## Requirements
 

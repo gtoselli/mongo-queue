@@ -126,6 +126,20 @@ The [command line](../cli/README.md#workflows) lists the failed workflows, shows
 
 If the process dies right when a step fails for good, its workflow is still `running`. A worker checks for this every minute, or every `reconcileIntervalMs`, and marks the workflow as `failed`.
 
+## Give a workflow a time to finish within
+
+A workflow can have a time to finish within, counted from its start:
+
+```ts
+{ name: "collectPayment", version: 1, finishWithinMs: 2 * 24 * 60 * 60 * 1000, steps: [...] }
+```
+
+A workflow still `running` when its time has passed is `failed`, with the reason and no failed step. As for any failed workflow, the steps already running finish and no new step starts.
+
+- The workers check once a minute, or every `reconcileIntervalMs`: a workflow can fail up to that much later than its deadline.
+- A workflow keeps the deadline it started with. Changing `finishWithinMs` holds for the workflows started afterwards, and needs no new version.
+- A retried workflow gets its whole time again, counted from the retry.
+
 ## Change a workflow
 
 The steps of a version cannot change: `initialize` refuses a version that is already registered with other steps, or other dependencies between them. What a step does inside `run` can change freely.
