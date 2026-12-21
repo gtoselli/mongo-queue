@@ -24,7 +24,7 @@ export function runCli(configPath: string, ...args: string[]) {
   return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
     execFile(
       process.execPath,
-      [join(import.meta.dirname, "../../src/main.ts"), ...args],
+      ["--conditions=@mongo-queue/source", join(import.meta.dirname, "../../src/main.ts"), ...args],
       { env: { ...process.env, MONGO_QUEUE_CONFIG: configPath } },
       (error, stdout, stderr) => resolve({ exitCode: error ? Number(error.code) : 0, stdout, stderr }),
     );

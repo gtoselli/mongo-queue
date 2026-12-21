@@ -140,6 +140,16 @@ Lifecycle:
 Finished 3.8s after it was enqueued
 ```
 
+`jobs retry` makes a failed job run again, or all the failed jobs of a queue. A retried job gets one more attempt: if it fails, it is failed again.
+
+```sh
+mongo-queue jobs retry 6b2900cb5c5cfb62a5e20c89
+mongo-queue jobs retry --queue emails
+mongo-queue jobs retry --queue emails --yes
+```
+
+For a queue, it first says how many jobs it would retry, and in which context: it retries them only with `--yes`.
+
 All the commands, as `mongo-queue` prints them when called without one:
 
 ```
@@ -152,6 +162,8 @@ Usage: mongo-queue <command>
   status                                           Show the jobs of each queue, by status
   jobs list --queue <queue> [--status <status>]    List the jobs of a queue, the failed ones unless told otherwise
   jobs show <id>                                   Show everything about one job, with its payload
+  jobs retry <id>                                  Make a failed job run again
+  jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
 
   status and jobs work on the current context, or on the one given with --context <name>
 ```

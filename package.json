@@ -14,7 +14,7 @@
     "format:check": "oxfmt --check",
     "format:fix": "oxfmt",
     "bench": "pnpm --filter @mongo-queue/core run bench",
-    "cli": "node packages/cli/src/main.ts"
+    "cli": "node --conditions=@mongo-queue/source packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

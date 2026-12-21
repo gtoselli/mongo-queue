@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { addContext, contextNamed, listContexts, removeContext, useContext } from "./contexts.ts";
 import { listJobs, showJob } from "./jobs.ts";
+import { retryJobs } from "./retry.ts";
 import { statusOf } from "./status.ts";
 
 try {
@@ -22,6 +23,7 @@ async function run(args: string[]) {
       queue: { type: "string" },
       status: { type: "string" },
       uri: { type: "string" },
+      yes: { type: "boolean" },
     },
   });
   const [command, ...rest] = positionals;
@@ -30,6 +32,7 @@ async function run(args: string[]) {
   const [action, name] = rest;
   if (command === "jobs" && action === "list") return listJobs(await contextNamed(values.context), values);
   if (command === "jobs" && action === "show") return showJob(await contextNamed(values.context), name);
+  if (command === "jobs" && action === "retry") return retryJobs(await contextNamed(values.context), name, values);
   if (command !== "context") return usage();
 
   if (action === "list") return listContexts();
@@ -52,6 +55,8 @@ function usage() {
   status                                           Show the jobs of each queue, by status
   jobs list --queue <queue> [--status <status>]    List the jobs of a queue, the failed ones unless told otherwise
   jobs show <id>                                   Show everything about one job, with its payload
+  jobs retry <id>                                  Make a failed job run again
+  jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
 
   status and jobs work on the current context, or on the one given with --context <name>`;
 }

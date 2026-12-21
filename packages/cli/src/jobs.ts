@@ -58,13 +58,23 @@ export function showJob(context: ConnectedContext, id: string | undefined) {
 
 function lifecycleOf(job: WithId<Job>, enqueuedAt: Date) {
   const lines: string[][] = [];
+  const manualRetries = [...(job.manualRetries ?? [])];
   let previous = enqueuedAt;
+  function retriedUntil(time: number) {
+    while (manualRetries[0] && manualRetries[0].getTime() <= time) {
+      const at = manualRetries.shift() ?? previous;
+      lines.push([at.toISOString(), "retried by hand", `after ${durationOf(at.getTime() - previous.getTime())}`]);
+      previous = at;
+    }
+  }
   function started(attempt: number, at: Date | undefined) {
     if (!at) return;
+    retriedUntil(at.getTime());
     lines.push([at.toISOString(), `attempt ${attempt} started`, `waited ${durationOf(at.getTime() - previous.getTime())}`]);
     previous = at;
   }
   function ended(attempt: number, outcome: string, at: Date, reason = "") {
+    retriedUntil(at.getTime());
     lines.push([
       at.toISOString(),
       `attempt ${attempt} ${outcome}`,
@@ -84,6 +94,7 @@ function lifecycleOf(job: WithId<Job>, enqueuedAt: Date) {
     started(job.attempts, job.runningAt);
     if (job.status === "completed" && job.finishedAt) ended(job.attempts, "completed", job.finishedAt);
   }
+  retriedUntil(Infinity);
   if (job.status === "pending") lines.push([job.startAfter.toISOString(), `attempt ${job.attempts + 1} due`]);
   return lines;
 }
@@ -128,5 +139,6 @@ type Job = {
   finishedAt?: Date;
   latestFailureReason?: string;
   failures?: { attempt: number; startedAt?: Date; failedAt: Date; reason: string }[];
+  manualRetries?: Date[];
   idempotencyKey?: string;
 };

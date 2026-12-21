@@ -215,13 +215,15 @@ importers:
 
   packages/cli:
     dependencies:
-      mongodb:
-        specifier: ^7.9.1
-        version: 7.9.1
-    devDependencies:
       '@mongo-queue/core':
         specifier: workspace:*
         version: link:../core
+      '@opentelemetry/api':
+        specifier: ^1.9.0
+        version: 1.9.1
+      mongodb:
+        specifier: ^7.9.1
+        version: 7.9.1
 
   packages/core:
     devDependencies:

@@ -151,6 +151,42 @@ describe("look at the jobs of a queue", () => {
     ]);
   });
 
+  it("shows when a job was retried by hand, and counts from there how long the next attempt waited", async () => {
+    const failures = [{ attempt: 1, startedAt: at("09:00:00.412"), failedAt: at("09:00:02.412"), reason: "Provider is down" }];
+    const retried = await insertJob({
+      status: "completed",
+      attempts: 2,
+      enqueuedAt: at("09:00:00.400"),
+      startAfter: at("11:10:02.412"),
+      runningAt: at("11:10:02.424"),
+      finishedAt: at("11:10:03.124"),
+      failures,
+      manualRetries: [at("11:10:02.412")],
+    });
+    expect(lifecycleOf((await runCli(configPath, "jobs", "show", retried)).stdout)).toEqual([
+      "2026-03-01T09:00:00.400Z  enqueued",
+      "2026-03-01T09:00:00.412Z  attempt 1 started    waited 12ms",
+      "2026-03-01T09:00:02.412Z  attempt 1 failed     ran 2.0s      Provider is down",
+      "2026-03-01T11:10:02.412Z  retried by hand      after 2h 10m",
+      "2026-03-01T11:10:02.424Z  attempt 2 started    waited 12ms",
+      "2026-03-01T11:10:03.124Z  attempt 2 completed  ran 700ms",
+    ]);
+    const waiting = await insertJob({
+      status: "pending",
+      attempts: 1,
+      enqueuedAt: at("09:00:00.400"),
+      startAfter: at("11:10:02.412"),
+      runningAt: at("09:00:00.412"),
+      failures,
+      manualRetries: [at("11:10:02.412")],
+    });
+
+    expect(lifecycleOf((await runCli(configPath, "jobs", "show", waiting)).stdout).slice(3)).toEqual([
+      "2026-03-01T11:10:02.412Z  retried by hand    after 2h 10m",
+      "2026-03-01T11:10:02.412Z  attempt 2 due",
+    ]);
+  });
+
   it("shows the life of a job that a real worker retried and then gave up on", async () => {
     const queue = MongoQueue({ db });
     const worker = queue.work(
