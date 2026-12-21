@@ -41,8 +41,15 @@ describe("look up enqueued jobs", () => {
     );
 
     expect(await queue.getJobs(jobIds)).toEqual([
-      { id: jobIds[0], name: "sendOrderConfirmation", payload: { orderNumber: 1 }, status: "pending", attempts: 0 },
-      { id: jobIds[1], name: "sendInvoice", payload: { orderNumber: 1 }, status: "pending", attempts: 0 },
+      {
+        id: jobIds[0],
+        name: "sendOrderConfirmation",
+        payload: { orderNumber: 1 },
+        status: "pending",
+        attempts: 0,
+        enqueuedAt: expect.any(Date),
+      },
+      { id: jobIds[1], name: "sendInvoice", payload: { orderNumber: 1 }, status: "pending", attempts: 0, enqueuedAt: expect.any(Date) },
     ]);
   });
 

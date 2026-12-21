@@ -22,6 +22,7 @@ export type JobState = Job & {
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
   latestFailureReason?: string;
+  enqueuedAt?: Date;
 };
 
 export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
@@ -56,6 +57,7 @@ export type JobDocument = {
   payload: unknown;
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
+  enqueuedAt?: Date;
   startAfter: Date;
   runningAt?: Date;
   claimToken?: string;

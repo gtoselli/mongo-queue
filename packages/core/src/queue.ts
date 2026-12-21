@@ -22,13 +22,15 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
     async enqueue(queueName: string, params: JobParams | JobParams[], { session }: EnqueueOptions) {
       const list = Array.isArray(params) ? params : [params];
       return tracedEnqueue(queueName, list.length, async (traceContext) => {
+        const enqueuedAt = new Date();
         const { insertedIds, upsertedIds } = await jobs.bulkWrite(
-          list.map(({ name, payload, startAfter = new Date(), idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
+          list.map(({ name, payload, startAfter = enqueuedAt, idempotencyKey, retentionMs = DEFAULT_RETENTION_MS }) => {
             if (!(retentionMs >= 0)) throw new Error(`Job ${name} has a retentionMs of ${retentionMs}: it cannot be negative`);
             const job = {
               payload,
               status: "pending" as const,
               attempts: 0,
+              enqueuedAt,
               startAfter,
               retentionMs,
               ...(traceContext && { traceContext }),
@@ -67,5 +69,6 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
 function stateOf(job: WithId<JobDocument>) {
   const state: JobState = { id: job._id.toHexString(), name: job.name, payload: job.payload, status: job.status, attempts: job.attempts };
   if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
+  if (job.enqueuedAt !== undefined) state.enqueuedAt = job.enqueuedAt;
   return state;
 }
