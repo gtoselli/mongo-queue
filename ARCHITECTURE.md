@@ -87,7 +87,7 @@ Only the failed attempts are kept as a list: the attempt that completes is told 
 
 A `failed` job stays there until someone retries it, with `retryJob`, with `retryFailedJobs` or from the command line. The job goes back to `pending`, due now, and is no longer finished. It keeps its count of attempts and its failures, so it gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is.
 
-The steps of a workflow are jobs too, but retrying one does not bring its workflow back: the command line refuses the queues of the workflows.
+The steps of a workflow are jobs too, but retrying one does not bring its workflow back: the command line refuses the queues of the workflows, and retries the workflow instead.
 
 ### Batches
 
@@ -142,9 +142,20 @@ stateDiagram-v2
   [*] --> running: start
   running --> completed: every step is completed
   running --> failed: a step has no attempts left
+  failed --> running: retried by hand
 ```
 
 A workflow remembers when it was started (`startedAt`) and when it was completed or failed (`finishedAt`).
+
+### Retrying a failed workflow
+
+A `failed` workflow stays there until someone retries it, with `retry` or from the command line. In a single transaction:
+
+- the workflow goes back to `running`, no longer finished, and forgets the step that failed and why;
+- the failed jobs of its steps are retried, so each gets one more attempt;
+- the steps that were left behind are enqueued. A step is left behind when the last step it waited for finished after the workflow had failed: nothing new starts in a failed workflow, so that step was never enqueued.
+
+The times of the retries are kept in `manualRetries`, as for a job. The steps and their dependencies are read from `workflow_definitions`, so a process that does not know the definition, like the command line, can retry a workflow.
 
 A step can also save its own data and complete itself in the same transaction, by calling `complete(session, result)`: its data and the progress of the workflow are then committed together, or not at all.
 

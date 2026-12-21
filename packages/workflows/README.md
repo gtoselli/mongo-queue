@@ -114,7 +114,15 @@ A step that writes to the same database can complete itself in the same transact
 
 A step is retried like any job. When it has no attempts left, the workflow is `failed`, with the step and the reason. The steps already running finish, but no new step starts.
 
-A failed workflow stays failed: there is no way to resume it yet. The [command line](../cli/README.md#workflows) lists the failed workflows and shows what each step did.
+A failed workflow stays failed until someone retries it:
+
+```ts
+await workflows.retry(workflowId); // { retried: true }
+```
+
+The workflow is `running` again and goes on from where it stopped: the step that failed gets one more attempt, and the steps already completed are not run again. If the step fails again, the workflow is `failed` again. A workflow that is not `failed` is left as it is.
+
+The [command line](../cli/README.md#workflows) lists the failed workflows, shows what each step did and retries them.
 
 If the process dies right when a step fails for good, its workflow is still `running`. A worker checks for this every minute, or every `reconcileIntervalMs`, and marks the workflow as `failed`.
 
