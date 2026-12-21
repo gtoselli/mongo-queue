@@ -7,6 +7,8 @@ Two packages, one on top of the other:
 
 Everything is stored in MongoDB. There is no other moving part.
 
+A third package, **cli**, is a command line to look at the jobs and retry the failed ones. It reads and writes the same collections, so it only needs access to MongoDB.
+
 ```mermaid
 flowchart LR
   app[Your application] -->|start| workflows
@@ -39,6 +41,7 @@ stateDiagram-v2
   running --> completed: the handler returns
   running --> pending: the handler fails, attempts left
   running --> failed: the handler fails, no attempts left
+  failed --> pending: retried by hand
   completed --> [*]: deleted after its retention
 ```
 
@@ -52,6 +55,46 @@ stateDiagram-v2
 5. **Clean up.** A completed job is deleted by MongoDB once its retention (30 days by default) has passed. A failed job is kept.
 
 If a worker dies in the middle of a job, the job stays `running`. Every worker also looks for jobs that have been running for longer than `rescueAfterMs` and puts them back to `pending`, or to `failed` if they have no attempts left.
+
+### What a job remembers
+
+A job keeps the times of its life, so that it can be read afterwards as a log:
+
+| Field                 | When it is written                                                                     |
+| --------------------- | -------------------------------------------------------------------------------------- |
+| `enqueuedAt`          | When the job is enqueued.                                                              |
+| `runningAt`           | At every claim: when the latest attempt started.                                       |
+| `failures`            | At every failed attempt, one more entry: the attempt, when it started and failed, why. |
+| `latestFailureReason` | At every failed attempt: why the latest one failed.                                    |
+| `finishedAt`          | When the job is `completed`, or `failed` for good. Not when an attempt fails.          |
+| `manualRetries`       | At every retry by hand, one more time.                                                 |
+
+`getJobs` and `getFailedJobs` return `enqueuedAt`, `finishedAt` and `latestFailureReason`. The history of the failures and of the retries is in the document, and `mongo-queue jobs show` prints it:
+
+```
+Lifecycle:
+2026-03-01T09:00:00.400Z  enqueued
+2026-03-01T09:00:00.412Z  attempt 1 started    waited 12ms
+2026-03-01T09:00:02.412Z  attempt 1 failed     ran 2.0s      Provider is down
+2026-03-01T11:10:02.412Z  retried by hand      after 2h 10m
+2026-03-01T11:10:02.424Z  attempt 2 started    waited 12ms
+2026-03-01T11:10:03.124Z  attempt 2 completed  ran 700ms
+```
+
+Only the failed attempts are kept as a list: the attempt that completes is told by `runningAt` and `finishedAt`.
+
+### Retrying a failed job
+
+A `failed` job stays there until someone retries it:
+
+```ts
+await queue.retryJob(jobId); // { retried: true }
+await queue.retryFailedJobs("emails"); // { retried: 12 }
+```
+
+The job goes back to `pending`, due now, and is no longer finished. It keeps its count of attempts and its failures, so it gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is.
+
+The steps of a workflow are jobs too, but retrying one does not bring its workflow back: the command line refuses the queues of the workflows.
 
 ### Batches and concurrency
 
