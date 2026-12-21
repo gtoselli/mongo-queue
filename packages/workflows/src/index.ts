@@ -25,7 +25,7 @@ export function MongoWorkflows({
       await applyMigrations(
         db,
         "workflows-schema",
-        MIGRATIONS.map((migrate) => () => migrate(instances)),
+        MIGRATIONS.map((migrate) => () => migrate(instances, db)),
         logger,
       );
       for (const definition of definitions) {
@@ -104,7 +104,13 @@ export function MongoWorkflows({
   };
 }
 
-const MIGRATIONS = [createIdempotencyKeyIndex, createRunningWorkflowsIndex, dropRunningWorkflowsIndex];
+const MIGRATIONS: ((instances: Instances, db: Db) => Promise<void>)[] = [
+  createIdempotencyKeyIndex,
+  createRunningWorkflowsIndex,
+  dropRunningWorkflowsIndex,
+  createFailedWorkflowsIndex,
+  createWorkflowStepsIndex,
+];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -124,6 +130,20 @@ async function dropRunningWorkflowsIndex(instances: Instances) {
   await instances.dropIndex("running_workflows").catch((error: unknown) => {
     if (!(error instanceof MongoServerError) || error.codeName !== "IndexNotFound") throw error;
   });
+}
+
+async function createFailedWorkflowsIndex(instances: Instances) {
+  await instances.createIndex({ status: 1, _id: 1 }, { name: "failed_workflows", partialFilterExpression: { status: "failed" } }, {});
+}
+
+async function createWorkflowStepsIndex(_instances: Instances, db: Db) {
+  await db
+    .collection("jobs")
+    .createIndex(
+      { "payload.workflowId": 1 },
+      { name: "workflow_steps", partialFilterExpression: { "payload.workflowId": { $exists: true } } },
+      {},
+    );
 }
 
 async function enqueueSteps(queue: Queue, definition: WorkflowDefinition, steps: WorkflowStep[], _id: ObjectId, session: ClientSession) {

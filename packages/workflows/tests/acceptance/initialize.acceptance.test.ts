@@ -57,7 +57,22 @@ describe("initialize the workflows schema", () => {
 
     const indexes = await secondaryIndexes();
     expect(indexes).not.toEqual([]);
-    expect(indexes.filter((index) => index.uses === 0)).toEqual([]);
+    expect(indexes.filter((index) => index.uses === 0)).toEqual([{ name: "failed_workflows", uses: 0 }]);
+  });
+
+  it("creates the indexes that the command line reads the failed workflows and the steps of a workflow from", async () => {
+    await MongoWorkflows({ db, workflows: [] }).initialize();
+
+    expect(await db.collection("workflows").indexes()).toContainEqual(
+      expect.objectContaining({ name: "failed_workflows", key: { status: 1, _id: 1 }, partialFilterExpression: { status: "failed" } }),
+    );
+    expect(await db.collection("jobs").indexes()).toContainEqual(
+      expect.objectContaining({
+        name: "workflow_steps",
+        key: { "payload.workflowId": 1 },
+        partialFilterExpression: { "payload.workflowId": { $exists: true } },
+      }),
+    );
   });
 
   async function secondaryIndexes() {
