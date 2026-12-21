@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { randomConfigPath, runCli } from "./utils.ts";
 
@@ -12,6 +13,14 @@ describe("show how to use the command line", () => {
     expect(withoutCommand.stdout).toContain("jobs list --queue <queue> [--status <status>]");
     expect(withoutCommand.stdout).toContain("--context <name>");
     expect(withUnknownCommand.stdout).toBe(withoutCommand.stdout);
+  });
+
+  it("is documented in the README with the same list of commands it prints", async () => {
+    const readme = await readFile(new URL("../../../../README.md", import.meta.url), "utf8");
+
+    const { stdout } = await runCli(randomConfigPath());
+
+    expect(readme).toContain(`\`\`\`\n${stdout}\`\`\`\n`);
   });
 
   it("refuses an option it does not know", async () => {

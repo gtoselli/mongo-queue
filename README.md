@@ -101,6 +101,61 @@ emails          5        0        120       1
 invoices        1        0         48       0
 ```
 
+`jobs list` shows the jobs of a queue in one status: the failed ones unless you pass `--status`, the newest first, 20 unless you pass `--limit`.
+
+```sh
+mongo-queue jobs list --queue emails
+```
+
+```
+ID                        NAME                   ATTEMPTS  FINISHED AT           REASON
+6b2900cb5c5cfb62a5e20c89  sendOrderConfirmation         3  2026-03-01T09:05:02Z  Address rejected
+```
+
+`jobs show` prints one job with its payload and its life as a log: when it was enqueued, each attempt with how long it waited and ran, and why it failed.
+
+```sh
+mongo-queue jobs show 6b2900cb5c5cfb62a5e20c89
+```
+
+```
+ID:        6b2900cb5c5cfb62a5e20c89
+Queue:     emails
+Name:      sendOrderConfirmation
+Status:    completed
+Attempts:  2
+
+Payload:
+{
+  "orderNumber": 42
+}
+
+Lifecycle:
+2026-03-01T09:00:00.400Z  enqueued
+2026-03-01T09:00:00.412Z  attempt 1 started    waited 12ms
+2026-03-01T09:00:02.412Z  attempt 1 failed     ran 2.0s     Provider is down
+2026-03-01T09:00:03.500Z  attempt 2 started    waited 1.1s
+2026-03-01T09:00:04.200Z  attempt 2 completed  ran 700ms
+
+Finished 3.8s after it was enqueued
+```
+
+All the commands, as `mongo-queue` prints them when called without one:
+
+```
+Usage: mongo-queue <command>
+
+  context add <name> --uri <uri> --db <database>   Save a MongoDB server and database under a name
+  context list                                     List the saved contexts
+  context use <name>                               Make a context the current one
+  context remove <name>                            Forget a context
+  status                                           Show the jobs of each queue, by status
+  jobs list --queue <queue> [--status <status>]    List the jobs of a queue, the failed ones unless told otherwise
+  jobs show <id>                                   Show everything about one job, with its payload
+
+  status and jobs work on the current context, or on the one given with --context <name>
+```
+
 The contexts are kept in `~/.config/mongo-queue/config.json`, readable only by you: like `~/.kube/config`, it holds the connection strings as they are, passwords included.
 
 Until the packages are published, run it from this repository with `pnpm cli` in place of `mongo-queue`.
