@@ -15,14 +15,22 @@ export function createWorker(jobs: Jobs, queueName: string, handler: JobHandler,
 
   async function run() {
     while (!stopping.signal.aborted) {
-      if (Date.now() >= nextRescueAt) {
-        await rescueStuckJobs(jobs, queueName, settings, logger);
-        nextRescueAt = Date.now() + settings.rescuerIntervalMs;
-      }
-      const claim = await claimJobs(jobs, queueName, settings.batchSize);
-      if (claim.found) await runBatch(claim.attempts);
-      else await sleep(settings.pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
+      const worked = await runOnce().catch((error: unknown) => {
+        logger.error("worker.errored", { queueName, reason: reasonOf(error) });
+        return false;
+      });
+      if (!worked) await sleep(settings.pollingIntervalMs, undefined, { signal: stopping.signal }).catch(() => {});
     }
+  }
+
+  async function runOnce() {
+    if (Date.now() >= nextRescueAt) {
+      await rescueStuckJobs(jobs, queueName, settings, logger);
+      nextRescueAt = Date.now() + settings.rescuerIntervalMs;
+    }
+    const claim = await claimJobs(jobs, queueName, settings.batchSize);
+    if (claim.found) await runBatch(claim.attempts);
+    return claim.found;
   }
 
   async function runBatch(attempts: Attempt[]) {

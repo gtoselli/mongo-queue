@@ -22,6 +22,7 @@ export type LogEvents = {
   error: {
     "job.failed": JobLogContext & { reason: string };
     "on_job_failed.threw": JobLogContext & { reason: string };
+    "worker.errored": { queueName: string; reason: string };
   };
 };
 
