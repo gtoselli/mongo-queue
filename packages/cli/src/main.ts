@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { addContext, contextNamed, listContexts, removeContext, useContext } from "./contexts.ts";
+import { listJobs, showJob } from "./jobs.ts";
 import { statusOf } from "./status.ts";
 
 try {
@@ -14,14 +15,23 @@ async function run(args: string[]) {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: { context: { type: "string" }, db: { type: "string" }, uri: { type: "string" } },
+    options: {
+      context: { type: "string" },
+      db: { type: "string" },
+      limit: { type: "string" },
+      queue: { type: "string" },
+      status: { type: "string" },
+      uri: { type: "string" },
+    },
   });
   const [command, ...rest] = positionals;
 
   if (command === "status") return statusOf(await contextNamed(values.context));
+  const [action, name] = rest;
+  if (command === "jobs" && action === "list") return listJobs(await contextNamed(values.context), values);
+  if (command === "jobs" && action === "show") return showJob(await contextNamed(values.context), name);
   if (command !== "context") return usage();
 
-  const [action, name] = rest;
   if (action === "list") return listContexts();
   if (action === "add") {
     if (!name || !values.uri || !values.db) throw new Error("Usage: mongo-queue context add <name> --uri <uri> --db <database>");
@@ -39,5 +49,9 @@ function usage() {
   context list                                     List the saved contexts
   context use <name>                               Make a context the current one
   context remove <name>                            Forget a context
-  status [--context <name>]                        Show the jobs of each queue, by status`;
+  status                                           Show the jobs of each queue, by status
+  jobs list --queue <queue> [--status <status>]    List the jobs of a queue, the failed ones unless told otherwise
+  jobs show <id>                                   Show everything about one job, with its payload
+
+  status and jobs work on the current context, or on the one given with --context <name>`;
 }

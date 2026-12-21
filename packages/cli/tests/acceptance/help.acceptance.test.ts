@@ -9,7 +9,8 @@ describe("show how to use the command line", () => {
     expect(withoutCommand.exitCode).toBe(0);
     expect(withoutCommand.stdout).toContain("Usage: mongo-queue <command>");
     expect(withoutCommand.stdout).toContain("context add <name> --uri <uri> --db <database>");
-    expect(withoutCommand.stdout).toContain("status [--context <name>]");
+    expect(withoutCommand.stdout).toContain("jobs list --queue <queue> [--status <status>]");
+    expect(withoutCommand.stdout).toContain("--context <name>");
     expect(withUnknownCommand.stdout).toBe(withoutCommand.stdout);
   });
 

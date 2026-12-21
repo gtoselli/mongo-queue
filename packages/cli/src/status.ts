@@ -1,10 +1,8 @@
-import { MongoClient } from "mongodb";
+import { type ConnectedContext, inDatabaseOf } from "./mongo.ts";
 import { table } from "./table.ts";
 
-export async function statusOf(context: { name: string; uri: string; db: string }) {
-  const client = new MongoClient(context.uri, { serverSelectionTimeoutMS: 5000 });
-  try {
-    const db = client.db(context.db);
+export function statusOf(context: ConnectedContext) {
+  return inDatabaseOf(context, async (db) => {
     const schema = await db.collection<{ _id: string; version: number }>("queue_metadata").findOne({ _id: "schema" });
     const counts = await db
       .collection("jobs")
@@ -26,9 +24,7 @@ export async function statusOf(context: { name: string; uri: string; db: string 
       "",
       rows.length === 0 ? "No jobs" : table(["QUEUE", ...STATUSES.map((status) => status.toUpperCase())], rows),
     ].join("\n");
-  } finally {
-    await client.close();
-  }
+  });
 }
 
 const STATUSES = ["pending", "running", "completed", "failed"];
