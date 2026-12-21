@@ -48,6 +48,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
       .find({ queueName: `workflow:${name}:${version}`, "payload.workflowId": id })
       .toArray();
     const steps = stepsOf(workflow, definition, jobs);
+    const failedJob = jobs.find((job) => job.name === workflow.failedStep);
     return [
       inColumns(
         [
@@ -63,27 +64,20 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
       "Input:",
       BSON.EJSON.stringify(workflow.input, undefined, 2, { relaxed: true }),
       "",
-      "Flow:",
-      ...flowOf(steps),
-      "",
-      `  ${Object.entries(SYMBOLS)
-        .map(([stepStatus, symbol]) => `${symbol} ${stepStatus}`)
-        .join("   ")}`,
-      "",
       "Steps:",
       table(
-        ["STEP", "STATUS", "ATTEMPTS", "STARTED AT", "RAN", "AFTER", "JOB"],
+        ["STEP", "STATUS", "RAN", "ATTEMPTS", "AFTER", "JOB ID"],
         steps.map(({ job, ...step }) => [
           step.name,
           step.status,
-          job?.attempts ?? "",
-          job?.runningAt?.toISOString() ?? "",
           job?.runningAt && job.finishedAt ? durationOf(job.finishedAt.getTime() - job.runningAt.getTime()) : "",
+          job?.attempts ?? "",
           step.dependencies.join(", "),
           job?._id.toHexString() ?? "",
         ]),
       ),
       ...(workflow.failedStep ? ["", `Failed at ${workflow.failedStep}: ${onOneLine(workflow.failureReason ?? "")}`] : []),
+      ...(failedJob ? [`See its attempts with: mongo-queue jobs show ${failedJob._id.toHexString()}`] : []),
       ...(workflow.results ? ["", "Results:", BSON.EJSON.stringify(workflow.results, undefined, 2, { relaxed: true })] : []),
     ].join("\n");
   });
@@ -92,32 +86,14 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
 function stepsOf(workflow: Workflow, definition: Definition | null, jobs: WithId<StepJob>[]) {
   const names = definition?.steps ?? [];
   const dependenciesOf = (index: number) => definition?.dependencies?.[index] ?? names.slice(Math.max(index - 1, 0), index);
-  const levels = new Map<string, number>();
-  function levelOf(name: string): number {
-    const known = levels.get(name);
-    if (known !== undefined) return known;
-    const level = 1 + Math.max(0, ...dependenciesOf(names.indexOf(name)).map((dependency) => levelOf(dependency)));
-    levels.set(name, level);
-    return level;
-  }
   return names.map((name, index) => {
     const job = jobs.find((candidate) => candidate.name === name);
     const withoutJob = workflow.completedSteps?.includes(name) ? "completed" : workflow.status === "failed" ? "not started" : "waiting";
-    return { name, job, status: job?.status ?? withoutJob, dependencies: dependenciesOf(index), level: levelOf(name) };
-  });
-}
-
-function flowOf(steps: ReturnType<typeof stepsOf>) {
-  const levels = [...new Set(steps.map((step) => step.level))].toSorted((a, b) => a - b);
-  return levels.map((level) => {
-    const inLevel = steps.filter((step) => step.level === level);
-    return `  ${level}  ${inLevel.map((step) => `${SYMBOLS[step.status] ?? SYMBOLS["not started"]} ${step.name}`).join("   ")}`;
+    return { name, job, status: job?.status ?? withoutJob, dependencies: dependenciesOf(index) };
   });
 }
 
 const STATUSES = ["running", "completed", "failed"];
-
-const SYMBOLS: Record<string, string> = { completed: "✔", running: "●", pending: "○", failed: "✖", "not started": "·" };
 
 type ListOptions = { name?: string | undefined; status?: string | undefined; limit?: string | undefined };
 

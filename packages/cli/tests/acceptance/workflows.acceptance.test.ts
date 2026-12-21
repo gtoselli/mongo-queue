@@ -103,7 +103,7 @@ describe("look at the workflows", () => {
     );
   });
 
-  it("shows a failed workflow with its input, its steps drawn level by level, and what each step did", async () => {
+  it("shows a failed workflow with its input, what each step did, after which steps it runs and the id of its job, and how to see the attempts of the failed one", async () => {
     const id = await started("shipOrder", "failed");
     const jobs = {
       reserveStock: await ranAt("reserveStock", "09:00:00.412", "09:00:01.612"),
@@ -126,21 +126,15 @@ describe("look at the workflows", () => {
         '  "orderNumber": 42',
         "}",
         "",
-        "Flow:",
-        "  1  ✔ reserveStock   ✔ chargeCard",
-        "  2  ✖ createShipment",
-        "  3  · notifyCustomer",
-        "",
-        "  ✔ completed   ● running   ○ pending   ✖ failed   · not started",
-        "",
         "Steps:",
-        "STEP            STATUS       ATTEMPTS  STARTED AT                RAN    AFTER                     JOB",
-        `reserveStock    completed           1  2026-03-01T09:00:00.412Z  1.2s                             ${jobs.reserveStock}`,
-        `chargeCard      completed           1  2026-03-01T09:00:00.500Z  700ms                            ${jobs.chargeCard}`,
-        `createShipment  failed              1  2026-03-01T09:00:02.000Z  2.0s   chargeCard, reserveStock  ${jobs.createShipment}`,
-        "notifyCustomer  not started                                             createShipment",
+        "STEP            STATUS       RAN    ATTEMPTS  AFTER                     JOB ID",
+        `reserveStock    completed    1.2s          1                            ${jobs.reserveStock}`,
+        `chargeCard      completed    700ms         1                            ${jobs.chargeCard}`,
+        `createShipment  failed       2.0s          1  chargeCard, reserveStock  ${jobs.createShipment}`,
+        "notifyCustomer  not started                   createShipment",
         "",
         "Failed at createShipment: Provider is down",
+        `See its attempts with: mongo-queue jobs show ${jobs.createShipment}`,
         "",
         "Results:",
         "{",
@@ -161,11 +155,10 @@ describe("look at the workflows", () => {
 
     const { stdout } = await runCli(configPath, "workflows", "show", id);
 
-    expect(stdout).toContain(
-      ["Flow:", "  1  ✔ reserveStock   ● chargeCard", "  2  · createShipment", "  3  · notifyCustomer", ""].join("\n"),
-    );
-    expect(stdout).toMatch(/\nchargeCard +running +1 {2}\S+Z +[0-9a-f]{24}\n/);
+    expect(stdout).toMatch(/\nreserveStock +completed +\S+ +1 +[0-9a-f]{24}\n/);
+    expect(stdout).toMatch(/\nchargeCard +running +1 +[0-9a-f]{24}\n/);
     expect(stdout).toMatch(/\ncreateShipment {2}waiting +chargeCard, reserveStock\n/);
+    expect(stdout).toMatch(/\nnotifyCustomer {2}waiting +createShipment\n/);
     expect(stdout).not.toContain("Failed at");
   });
 
@@ -175,8 +168,7 @@ describe("look at the workflows", () => {
 
     const { stdout } = await runCli(configPath, "workflows", "show", id);
 
-    expect(stdout).toContain(["Flow:", "  1  ✔ refundCard", ""].join("\n"));
-    expect(stdout).toContain(["STEP        STATUS     ATTEMPTS  STARTED AT  RAN  AFTER  JOB", "refundCard  completed", ""].join("\n"));
+    expect(stdout).toContain(["Steps:", "STEP        STATUS     RAN  ATTEMPTS  AFTER  JOB ID", "refundCard  completed", ""].join("\n"));
     expect(stdout).not.toContain("Results:");
   });
 
