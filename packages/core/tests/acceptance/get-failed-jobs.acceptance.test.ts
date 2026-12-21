@@ -64,6 +64,7 @@ describe("look up the failed jobs of a queue", () => {
         attempts: 1,
         latestFailureReason: "Provider is down",
         enqueuedAt: expect.any(Date),
+        finishedAt: expect.any(Date),
       },
     ]);
   });

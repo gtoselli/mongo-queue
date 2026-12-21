@@ -70,5 +70,6 @@ function stateOf(job: WithId<JobDocument>) {
   const state: JobState = { id: job._id.toHexString(), name: job.name, payload: job.payload, status: job.status, attempts: job.attempts };
   if (job.latestFailureReason !== undefined) state.latestFailureReason = job.latestFailureReason;
   if (job.enqueuedAt !== undefined) state.enqueuedAt = job.enqueuedAt;
+  if (job.finishedAt !== undefined) state.finishedAt = job.finishedAt;
   return state;
 }

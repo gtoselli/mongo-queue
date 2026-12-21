@@ -23,6 +23,7 @@ export type JobState = Job & {
   attempts: number;
   latestFailureReason?: string;
   enqueuedAt?: Date;
+  finishedAt?: Date;
 };
 
 export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
@@ -60,6 +61,7 @@ export type JobDocument = {
   enqueuedAt?: Date;
   startAfter: Date;
   runningAt?: Date;
+  finishedAt?: Date;
   claimToken?: string;
   latestFailureReason?: string;
   idempotencyKey?: string;

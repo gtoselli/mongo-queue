@@ -87,12 +87,15 @@ function settingsOf(options: WorkOptions, oneCallPerBatch: boolean): WorkSetting
 }
 
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: WorkSettings, logger: Logger) {
+  const now = new Date();
+  const outOfAttempts = { $gte: ["$attempts", maxAttempts] };
   const { modifiedCount } = await jobs.updateMany(
-    { queueName, status: "running", runningAt: { $lte: new Date(Date.now() - rescueAfterMs) } },
+    { queueName, status: "running", runningAt: { $lte: new Date(now.getTime() - rescueAfterMs) } },
     [
       {
         $set: {
-          status: { $cond: [{ $gte: ["$attempts", maxAttempts] }, "failed", "pending"] },
+          status: { $cond: [outOfAttempts, "failed", "pending"] },
+          finishedAt: { $cond: [outOfAttempts, now, "$$REMOVE"] },
           latestFailureReason: `Job was still running after rescueAfterMs of ${rescueAfterMs}`,
         },
       },
@@ -152,9 +155,11 @@ function attemptOf(job: WithId<JobDocument>) {
     traceContext: job.traceContext,
     logContext: { queueName: job.queueName, jobId: publicJob.id, name: job.name, attempt: job.attempts },
     filter: { _id: job._id, status: "running" as const, attempts: job.attempts },
-    completed: () => ({
-      $set: { status: "completed" as const, ...(Number.isFinite(retentionMs) && { deleteAfter: new Date(Date.now() + retentionMs) }) },
-    }),
+    completed: () => {
+      const finishedAt = new Date();
+      const deleteAfter = Number.isFinite(retentionMs) && { deleteAfter: new Date(finishedAt.getTime() + retentionMs) };
+      return { $set: { status: "completed" as const, finishedAt, ...deleteAfter } };
+    },
   };
 }
 
@@ -256,12 +261,15 @@ async function saveFailure(
   logger: Logger,
 ) {
   const retry = logContext.attempt < maxAttempts;
+  const failedAt = new Date();
   const { matchedCount } = await jobs.updateOne(filter, {
-    $set: {
-      status: retry ? "pending" : "failed",
-      startAfter: new Date(Date.now() + retryDelayMs * backoffMultiplier ** (logContext.attempt - 1)),
-      latestFailureReason: reason,
-    },
+    $set: retry
+      ? {
+          status: "pending",
+          startAfter: new Date(failedAt.getTime() + retryDelayMs * backoffMultiplier ** (logContext.attempt - 1)),
+          latestFailureReason: reason,
+        }
+      : { status: "failed", finishedAt: failedAt, latestFailureReason: reason },
   });
   if (matchedCount === 0) return;
   if (retry) {
