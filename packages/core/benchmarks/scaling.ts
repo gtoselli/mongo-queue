@@ -7,11 +7,14 @@ import { MongoQueue } from "../src/index.ts";
 
 const URI = process.env["MONGO_URI"] ?? "mongodb://localhost:27117/?directConnection=true";
 const JOBS = 20000;
+const BATCH_SIZE = Number(process.env["BATCH_SIZE"] ?? 1);
 
 if (process.argv[2] === "child") {
   const client = await MongoClient.connect(URI);
   const queue = MongoQueue({ db: client.db(process.argv[3]) });
-  const workers = Array.from({ length: Number(process.argv[4]) }, () => queue.work("bench", () => {}, { pollingIntervalMs: 10 }));
+  const workers = Array.from({ length: Number(process.argv[4]) }, () =>
+    queue.work("bench", () => {}, { pollingIntervalMs: 10, batchSize: BATCH_SIZE }),
+  );
   process.on("message", async (message) => {
     if (message === "go") for (const worker of workers) worker.start();
     if (message === "stop") {
@@ -73,7 +76,7 @@ async function run(processes: number, workersEach: number) {
         () => {
           if (++handled === JOBS) done.resolve();
         },
-        { pollingIntervalMs: 10 },
+        { pollingIntervalMs: 10, batchSize: BATCH_SIZE },
       ),
     );
     const eluBefore = performance.eventLoopUtilization();

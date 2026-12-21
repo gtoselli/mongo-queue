@@ -22,6 +22,11 @@ export function tracedAttempt<T>(job: TracedJob, attempt: (failed: (error: unkno
   );
 }
 
+export function inActiveSpan(run: () => void) {
+  const active = context.active();
+  return () => context.with(active, run);
+}
+
 async function ending<T>(span: Span, run: () => Promise<T>) {
   try {
     return await run();

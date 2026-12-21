@@ -39,6 +39,8 @@ export type WorkOptions = {
   maxDurationMs?: number;
   rescueAfterMs?: number;
   rescuerIntervalMs?: number;
+  batchSize?: number;
+  concurrency?: number;
   onJobFailed?: (job: Job, reason: string) => Promise<void> | void;
 };
 
@@ -52,6 +54,7 @@ export type JobDocument = {
   attempts: number;
   startAfter: Date;
   runningAt?: Date;
+  claimToken?: string;
   latestFailureReason?: string;
   idempotencyKey?: string;
   retentionMs?: number;

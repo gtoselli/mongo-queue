@@ -8,4 +8,6 @@ export const DEFAULT_WORK_OPTIONS = {
   maxDurationMs: 60_000,
   rescueAfterMs: 300_000,
   rescuerIntervalMs: 10_000,
+  batchSize: 1,
+  concurrency: 1,
 };
