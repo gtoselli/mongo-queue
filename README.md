@@ -36,7 +36,7 @@ A broker is also one more thing to run, secure, monitor and pay for. With mongo-
 
 Use a broker when you need what a database queue is not good at:
 
-- very high throughput: mongo-queue polls the database, and a worker runs one job at a time;
+- very high throughput: mongo-queue polls the database, and every job is a document to update;
 - many independent consumers of the same message, or replaying past messages, which is what Kafka is for;
 - messages between services that do not share a database.
 
@@ -80,6 +80,7 @@ What a step returns is saved and passed to the following steps. A step that fail
 - Jobs and workflows are created inside your transaction.
 - Retries with exponential backoff, and a time limit for each attempt.
 - Jobs left running by a worker that died are picked up again.
+- A worker can take jobs in batches and run several at once.
 - Idempotency keys: enqueue or start twice, run once.
 - Jobs can be scheduled to start later, and are delivered in order.
 - A handler can complete its job in the same transaction as its own writes, so they happen exactly once.

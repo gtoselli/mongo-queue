@@ -53,7 +53,24 @@ stateDiagram-v2
 
 If a worker dies in the middle of a job, the job stays `running`. Every worker also looks for jobs that have been running for longer than `rescueAfterMs` and puts them back to `pending`, or to `failed` if they have no attempts left.
 
-A worker handles one job at a time. To do more in parallel, start more workers.
+### Batches and concurrency
+
+By default a worker handles one job at a time. Two options change that:
+
+```ts
+queue.work("emails", (job) => sendEmail(job.payload), { batchSize: 100, concurrency: 10 });
+```
+
+- `batchSize` is how many jobs the worker claims in one go. Fewer trips to the database, so more jobs per second.
+- `concurrency` is how many handlers of a batch run at the same time. With 1, the jobs of a batch run in order; with more, they do not.
+
+The worker claims a batch, runs it, saves all the completed jobs in a single write, then claims the next batch. This has three consequences:
+
+- Every job of a batch is `running` from the claim, also while it waits for its turn. Keep `rescueAfterMs` longer than the time a whole batch can take, or a waiting job is given to another worker.
+- If the process dies, the jobs of the batch that already ran but were not saved yet run again. A handler must cope with running twice, as it already must after any crash.
+- When a worker stops, the handlers already running finish, and the jobs not started yet go back to `pending` without using an attempt.
+
+To do even more in parallel, start more workers.
 
 ## The life of a workflow
 
