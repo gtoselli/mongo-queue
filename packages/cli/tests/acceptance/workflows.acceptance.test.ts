@@ -11,6 +11,7 @@ describe("look at the workflows", () => {
   let worker: { start: () => void; stop: () => Promise<void> };
   let providerIsDown: boolean;
   let cardCharged: PromiseWithResolvers<void>;
+  let transferReceived: PromiseWithResolvers<void>;
 
   beforeAll(async () => {
     client = await connectMongo();
@@ -27,6 +28,7 @@ describe("look at the workflows", () => {
     providerIsDown = true;
     cardCharged = Promise.withResolvers();
     cardCharged.resolve();
+    transferReceived = Promise.withResolvers();
     workflows = MongoWorkflows({
       db,
       workflows: [
@@ -47,15 +49,22 @@ describe("look at the workflows", () => {
           ],
         },
         { name: "refundOrder", version: 2, steps: [{ name: "refundCard", run: () => {} }] },
+        {
+          name: "collectPayment",
+          version: 1,
+          finishWithinMs: 50,
+          steps: [{ name: "waitForTransfer", run: () => transferReceived.promise }],
+        },
       ],
     });
     await workflows.initialize();
-    worker = workflows.work({ pollingIntervalMs: 10, maxAttempts: 1 });
+    worker = workflows.work({ pollingIntervalMs: 10, maxAttempts: 1, reconcileIntervalMs: 10 });
     worker.start();
   });
 
   afterEach(async () => {
     cardCharged.resolve();
+    transferReceived.resolve();
     await worker.stop();
   });
 
@@ -176,6 +185,21 @@ describe("look at the workflows", () => {
 
     expect(stdout).toContain(["Steps:", "STEP        STATUS     RAN  ATTEMPTS  AFTER  JOB ID", "refundCard  completed", ""].join("\n"));
     expect(stdout).not.toContain("Results:");
+  });
+
+  it("shows a workflow that failed because it did not finish in time, with its deadline and no failed step", async () => {
+    const id = await started("collectPayment", "failed");
+    const deadline = (await db.collection<{ deadline: Date }>("workflows").findOne({ _id: new ObjectId(id) }))?.deadline.toISOString();
+
+    const list = await runCli(configPath, "workflows", "list");
+    const shown = await runCli(configPath, "workflows", "show", id);
+
+    expect(list.stdout.split("\n")[1]).toBe(
+      `${id}  collectPayment        1  ${await startOf(id)}               Did not finish in time: its deadline was ${deadline}`,
+    );
+    expect(shown.stdout).toContain(`\nDeadline:  ${deadline}\n`);
+    expect(shown.stdout).toContain(`\n\nFailed: Did not finish in time: its deadline was ${deadline}\n\nFinished `);
+    expect(shown.stdout).not.toContain("See its attempts");
   });
 
   it("reads the failed workflows and the steps of a workflow from indexes", async () => {

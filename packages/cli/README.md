@@ -112,6 +112,8 @@ Finished 6.1s after it started
 
 A step with nothing under `AFTER` starts at once, so `reserveStock` and `chargeCard` do not wait for each other. For a failed workflow, the last line is the command that prints the attempts of the failed step one by one.
 
+A workflow that failed because it did not finish in time has no failed step: `workflows show` prints its deadline and the reason.
+
 `workflows retry` makes a failed workflow go on from where it stopped: the step that failed gets one more attempt, and the steps already completed are not run again.
 
 ```sh

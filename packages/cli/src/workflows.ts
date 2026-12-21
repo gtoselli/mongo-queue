@@ -58,6 +58,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
           ["Version:", String(version)],
           ["Status:", workflow.status],
           ["Started:", startedAt.toISOString()],
+          ["Deadline:", workflow.deadline?.toISOString() ?? ""],
           ["Retried:", retriesOf(workflow.manualRetries ?? [])],
           ["Idempotency key:", workflow.idempotencyKey ?? ""],
         ].filter(([, value]) => value !== ""),
@@ -79,6 +80,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
         ]),
       ),
       ...(workflow.failedStep ? ["", `Failed at ${workflow.failedStep}: ${onOneLine(workflow.failureReason ?? "")}`] : []),
+      ...(workflow.failureReason && !workflow.failedStep ? ["", `Failed: ${onOneLine(workflow.failureReason)}`] : []),
       ...(failedJob ? [`See its attempts with: mongo-queue jobs show ${failedJob._id.toHexString()}`] : []),
       ...(workflow.finishedAt ? ["", `Finished ${durationOf(workflow.finishedAt.getTime() - startedAt.getTime())} after it started`] : []),
       ...(workflow.results ? ["", "Results:", BSON.EJSON.stringify(workflow.results, undefined, 2, { relaxed: true })] : []),
@@ -125,6 +127,7 @@ type Workflow = {
   status: string;
   startedAt: Date;
   finishedAt?: Date;
+  deadline?: Date;
   manualRetries?: Date[];
   results?: Record<string, unknown>;
   completedSteps?: string[];
