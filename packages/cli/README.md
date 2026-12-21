@@ -106,6 +106,8 @@ notifyCustomer  not started                   createShipment
 
 Failed at createShipment: Provider is down
 See its attempts with: mongo-queue jobs show 6b2900cb5c5cfb62a5e20c8c
+
+Finished 6.1s after it started
 ```
 
 A step with nothing under `AFTER` starts at once, so `reserveStock` and `chargeCard` do not wait for each other. For a failed workflow, the last line is the command that prints the attempts of the failed step one by one.

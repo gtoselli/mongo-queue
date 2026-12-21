@@ -71,8 +71,8 @@ describe("look at the workflows", () => {
       stderr: "",
       stdout: [
         "ID                        NAME       VERSION  STARTED AT            FAILED STEP     REASON",
-        `${second}  shipOrder        1  ${startOf(second)}  createShipment  Provider is down`,
-        `${first}  shipOrder        1  ${startOf(first)}  createShipment  Provider is down`,
+        `${second}  shipOrder        1  ${await startOf(second)}  createShipment  Provider is down`,
+        `${first}  shipOrder        1  ${await startOf(first)}  createShipment  Provider is down`,
         "",
       ].join("\n"),
     });
@@ -91,7 +91,7 @@ describe("look at the workflows", () => {
     expect(completed.stdout.split("\n")).toHaveLength(4);
     expect(completed.stdout.split("\n")[0]).toBe("ID                        NAME         VERSION  STARTED AT");
     expect(refunds.stdout.split("\n")).toHaveLength(4);
-    expect(refunds.stdout.split("\n")[2]).toBe(`${refund}  refundOrder        2  ${startOf(refund)}`);
+    expect(refunds.stdout.split("\n")[2]).toBe(`${refund}  refundOrder        2  ${await startOf(refund)}`);
   });
 
   it("says so when there are no workflows in that status", async () => {
@@ -105,6 +105,9 @@ describe("look at the workflows", () => {
 
   it("shows a failed workflow with its input, what each step did, after which steps it runs and the id of its job, and how to see the attempts of the failed one", async () => {
     const id = await started("shipOrder", "failed");
+    await db
+      .collection("workflows")
+      .updateOne({ _id: new ObjectId(id) }, { $set: { startedAt: at("09:00:00.400"), finishedAt: at("09:00:04.000") } });
     const jobs = {
       reserveStock: await ranAt("reserveStock", "09:00:00.412", "09:00:01.612"),
       chargeCard: await ranAt("chargeCard", "09:00:00.500", "09:00:01.200"),
@@ -119,7 +122,7 @@ describe("look at the workflows", () => {
         "Name:     shipOrder",
         "Version:  1",
         "Status:   failed",
-        `Started:  ${startOf(id)}`,
+        "Started:  2026-03-01T09:00:00.400Z",
         "",
         "Input:",
         "{",
@@ -135,6 +138,8 @@ describe("look at the workflows", () => {
         "",
         "Failed at createShipment: Provider is down",
         `See its attempts with: mongo-queue jobs show ${jobs.createShipment}`,
+        "",
+        "Finished 3.6s after it started",
         "",
         "Results:",
         "{",
@@ -160,6 +165,7 @@ describe("look at the workflows", () => {
     expect(stdout).toMatch(/\ncreateShipment {2}waiting +chargeCard, reserveStock\n/);
     expect(stdout).toMatch(/\nnotifyCustomer {2}waiting +createShipment\n/);
     expect(stdout).not.toContain("Failed at");
+    expect(stdout).not.toContain("Finished");
   });
 
   it("shows the steps of a completed workflow also when their jobs are gone", async () => {
@@ -202,6 +208,11 @@ describe("look at the workflows", () => {
     return _id.toHexString();
   }
 
+  async function startOf(id: string) {
+    const workflow = await db.collection<{ startedAt: Date }>("workflows").findOne({ _id: new ObjectId(id) });
+    return `${workflow?.startedAt.toISOString().slice(0, 19)}Z`;
+  }
+
   async function usesOf(collection: string, indexName: string) {
     const stats = await db
       .collection(collection)
@@ -220,8 +231,4 @@ describe("look at the workflows", () => {
 
 function at(time: string) {
   return new Date(`2026-03-01T${time}Z`);
-}
-
-function startOf(id: string) {
-  return `${new ObjectId(id).getTimestamp().toISOString().slice(0, 19)}Z`;
 }

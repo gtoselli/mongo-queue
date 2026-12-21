@@ -25,7 +25,7 @@ export function listWorkflows(context: ConnectedContext, { name, status = "faile
           workflow._id.toHexString(),
           workflow.name,
           workflow.version,
-          secondOf(workflow._id.getTimestamp()),
+          secondOf(workflow.startedAt),
           workflow.failedStep ?? "",
           onOneLine(workflow.failureReason ?? ""),
         ].slice(0, columns),
@@ -41,7 +41,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
   return inDatabaseOf(context, async (db) => {
     const workflow = await db.collection<Workflow>("workflows").findOne({ _id: new ObjectId(id) });
     if (!workflow) throw new Error(`There is no workflow with id ${id} in context ${context.name}`);
-    const { name, version } = workflow;
+    const { name, version, startedAt } = workflow;
     const definition = await db.collection<Definition>("workflow_definitions").findOne({ _id: `${name}@${version}` });
     const jobs = await db
       .collection<StepJob>("jobs")
@@ -56,7 +56,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
           ["Name:", name],
           ["Version:", String(version)],
           ["Status:", workflow.status],
-          ["Started:", secondOf(workflow._id.getTimestamp())],
+          ["Started:", startedAt.toISOString()],
           ["Idempotency key:", workflow.idempotencyKey ?? ""],
         ].filter(([, value]) => value !== ""),
       ),
@@ -78,6 +78,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
       ),
       ...(workflow.failedStep ? ["", `Failed at ${workflow.failedStep}: ${onOneLine(workflow.failureReason ?? "")}`] : []),
       ...(failedJob ? [`See its attempts with: mongo-queue jobs show ${failedJob._id.toHexString()}`] : []),
+      ...(workflow.finishedAt ? ["", `Finished ${durationOf(workflow.finishedAt.getTime() - startedAt.getTime())} after it started`] : []),
       ...(workflow.results ? ["", "Results:", BSON.EJSON.stringify(workflow.results, undefined, 2, { relaxed: true })] : []),
     ].join("\n");
   });
@@ -102,6 +103,8 @@ type Workflow = {
   version: number;
   input: unknown;
   status: string;
+  startedAt: Date;
+  finishedAt?: Date;
   results?: Record<string, unknown>;
   completedSteps?: string[];
   idempotencyKey?: string;
