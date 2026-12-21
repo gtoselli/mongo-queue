@@ -190,6 +190,31 @@ stateDiagram-v2
 
 A step can also save its own data and complete itself in the same transaction, by calling `complete(session, result)`: its data and the progress of the workflow are then committed together, or not at all.
 
+### Looking at a workflow
+
+The command line reads the workflows from the same collections:
+
+```sh
+mongo-queue workflows list
+mongo-queue workflows list --status running --name shipOrder
+mongo-queue workflows show 6b2900cb5c5cfb62a5e20c89
+```
+
+`workflows list` shows the failed workflows unless told otherwise, with the step that failed and why. `workflows show` draws the steps level by level, where the steps of a level do not wait for each other:
+
+```
+Flow:
+  1  ✔ reserveStock   ✔ chargeCard
+  2  ✖ createShipment
+  3  · notifyCustomer
+
+  ✔ completed   ● running   ○ pending   ✖ failed   · not started
+```
+
+Under the drawing, a table tells what each step did and the id of its job: `mongo-queue jobs show` prints the attempts of that job one by one.
+
+Two indexes exist only for these commands: one on the failed workflows, and one on the `workflowId` in the payload of the jobs, to find the jobs of the steps of a workflow.
+
 ## Versions
 
 Each version of a definition has its own queue (`workflow:shipOrder:1`). A workflow keeps the version it started with, so workflows in flight are not affected when a new version is deployed, as long as a process that knows the old version is still working.
