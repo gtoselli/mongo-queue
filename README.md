@@ -150,6 +150,33 @@ mongo-queue jobs retry --queue emails --yes
 
 For a queue, it first says how many jobs it would retry, and in which context: it retries them only with `--yes`.
 
+`workflows list` shows the workflows in one status, the failed ones unless you pass `--status`, and only those of one definition with `--name`. `workflows show` prints one workflow with its input, its steps drawn level by level, and what each step did:
+
+```sh
+mongo-queue workflows list
+mongo-queue workflows show 6b2900cb5c5cfb62a5e20c89
+```
+
+```
+Flow:
+  1  ✔ reserveStock   ✔ chargeCard
+  2  ✖ createShipment
+  3  · notifyCustomer
+
+  ✔ completed   ● running   ○ pending   ✖ failed   · not started
+
+Steps:
+STEP            STATUS       ATTEMPTS  STARTED AT                RAN    AFTER                     JOB
+reserveStock    completed           1  2026-03-01T09:00:00.412Z  1.2s                             6b2900cb5c5cfb62a5e20c8a
+chargeCard      completed           1  2026-03-01T09:00:00.500Z  700ms                            6b2900cb5c5cfb62a5e20c8b
+createShipment  failed              3  2026-03-01T09:00:02.000Z  2.0s   chargeCard, reserveStock  6b2900cb5c5cfb62a5e20c8c
+notifyCustomer  not started                                             createShipment
+
+Failed at createShipment: Provider is down
+```
+
+The steps on the same level do not wait for each other. Each step is a job: pass its id to `jobs show` to see its attempts one by one.
+
 All the commands, as `mongo-queue` prints them when called without one:
 
 ```
@@ -164,8 +191,10 @@ Usage: mongo-queue <command>
   jobs show <id>                                   Show everything about one job, with its payload
   jobs retry <id>                                  Make a failed job run again
   jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
+  workflows list [--status <status>]               List the workflows, the failed ones unless told otherwise
+  workflows show <id>                              Show one workflow, with its input and what each step did
 
-  status and jobs work on the current context, or on the one given with --context <name>
+  status, jobs and workflows work on the current context, or on the one given with --context <name>
 ```
 
 The contexts are kept in `~/.config/mongo-queue/config.json`, readable only by you: like `~/.kube/config`, it holds the connection strings as they are, passwords included.

@@ -224,6 +224,10 @@ importers:
       mongodb:
         specifier: ^7.9.1
         version: 7.9.1
+    devDependencies:
+      '@mongo-queue/workflows':
+        specifier: workspace:*
+        version: link:../workflows
 
   packages/core:
     devDependencies:

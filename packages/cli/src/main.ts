@@ -4,6 +4,7 @@ import { addContext, contextNamed, listContexts, removeContext, useContext } fro
 import { listJobs, showJob } from "./jobs.ts";
 import { retryJobs } from "./retry.ts";
 import { statusOf } from "./status.ts";
+import { listWorkflows, showWorkflow } from "./workflows.ts";
 
 try {
   console.log(await run(process.argv.slice(2)));
@@ -20,6 +21,7 @@ async function run(args: string[]) {
       context: { type: "string" },
       db: { type: "string" },
       limit: { type: "string" },
+      name: { type: "string" },
       queue: { type: "string" },
       status: { type: "string" },
       uri: { type: "string" },
@@ -33,6 +35,8 @@ async function run(args: string[]) {
   if (command === "jobs" && action === "list") return listJobs(await contextNamed(values.context), values);
   if (command === "jobs" && action === "show") return showJob(await contextNamed(values.context), name);
   if (command === "jobs" && action === "retry") return retryJobs(await contextNamed(values.context), name, values);
+  if (command === "workflows" && action === "list") return listWorkflows(await contextNamed(values.context), values);
+  if (command === "workflows" && action === "show") return showWorkflow(await contextNamed(values.context), name);
   if (command !== "context") return usage();
 
   if (action === "list") return listContexts();
@@ -57,6 +61,8 @@ function usage() {
   jobs show <id>                                   Show everything about one job, with its payload
   jobs retry <id>                                  Make a failed job run again
   jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
+  workflows list [--status <status>]               List the workflows, the failed ones unless told otherwise
+  workflows show <id>                              Show one workflow, with its input and what each step did
 
-  status and jobs work on the current context, or on the one given with --context <name>`;
+  status, jobs and workflows work on the current context, or on the one given with --context <name>`;
 }
