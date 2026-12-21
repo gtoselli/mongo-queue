@@ -134,6 +134,32 @@ describe("trace jobs with OpenTelemetry", () => {
     ]);
   });
 
+  it("traces a batch as one span linked to the traces of its jobs", async () => {
+    const enqueuers = [];
+    for (const name of ["placeFirstOrder", "placeSecondOrder"]) {
+      enqueuers.push(
+        await trace.getTracer("test").startActiveSpan(name, { root: true }, async (span) => {
+          await inTransaction(client, (session) => queue.enqueue("emails", { name: "sendOrderConfirmation", payload: {} }, { session }));
+          span.end();
+          return span;
+        }),
+      );
+    }
+    const worker = queue.workBatch("emails", () => {}, { pollingIntervalMs: 10, batchSize: 10 });
+    workers.push(worker);
+    worker.start();
+
+    await expect.poll(() => spanNames(), { interval: 10 }).toContain("process emails");
+    const batch = spanNamed("process emails");
+    expect(batch?.attributes).toEqual({
+      "messaging.system": "mongo-queue",
+      "messaging.destination.name": "emails",
+      "messaging.operation.type": "process",
+      "messaging.batch.message_count": 2,
+    });
+    expect(batch?.links.map((link) => link.context.traceId)).toEqual(enqueuers.map((span) => span.spanContext().traceId));
+  });
+
   function spanNames() {
     return exporter.getFinishedSpans().map((span) => span.name);
   }

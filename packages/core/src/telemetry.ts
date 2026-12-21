@@ -1,4 +1,4 @@
-import { type Context, context, propagation, type Span, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { type Context, context, propagation, ROOT_CONTEXT, type Span, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 
 export function tracedEnqueue<T>(queueName: string, jobCount: number, enqueue: (traceContext: TraceContext | undefined) => Promise<T>) {
   const attributes = { ...attributesOf(queueName, "send"), ...(jobCount > 1 && { "messaging.batch.message_count": jobCount }) };
@@ -19,6 +19,21 @@ export function tracedAttempt<T>(job: TracedJob, attempt: (failed: (error: unkno
   const parent: Context = propagation.extract(context.active(), job.traceContext ?? {});
   return tracer.startActiveSpan(`process ${job.queueName}`, { kind: SpanKind.CONSUMER, attributes }, parent, (span) =>
     ending(span, () => attempt((error) => fail(span, error))),
+  );
+}
+
+export function tracedBatch<T>(
+  queueName: string,
+  traceContexts: (TraceContext | undefined)[],
+  batch: (failed: (error: unknown) => void) => Promise<T>,
+) {
+  const attributes = { ...attributesOf(queueName, "process"), "messaging.batch.message_count": traceContexts.length };
+  const links = traceContexts.flatMap((traceContext) => {
+    const spanContext = trace.getSpanContext(propagation.extract(ROOT_CONTEXT, traceContext ?? {}));
+    return spanContext ? [{ context: spanContext }] : [];
+  });
+  return tracer.startActiveSpan(`process ${queueName}`, { kind: SpanKind.CONSUMER, attributes, links }, (span) =>
+    ending(span, () => batch((error) => fail(span, error))),
   );
 }
 

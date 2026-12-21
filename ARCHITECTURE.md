@@ -72,6 +72,34 @@ The worker claims a batch, runs it, saves all the completed jobs in a single wri
 
 To do even more in parallel, start more workers.
 
+### Handling a batch in one call
+
+Some APIs take many items in one call. `workBatch` passes the whole batch to the handler, in order, instead of one job at a time:
+
+```ts
+queue.workBatch(
+  "emails",
+  async (jobs, { signal }) => {
+    const response = await fetch("https://api.example.com/emails/batch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(jobs.map((job) => ({ id: job.id, email: job.payload }))),
+      signal,
+    });
+    if (!response.ok) throw new Error(`The email API answered ${response.status}`);
+    const { rejected } = await response.json();
+    return { failed: rejected };
+  },
+  { batchSize: 100 },
+);
+```
+
+- The handler returns nothing: every job of the batch is `completed`.
+- It returns the jobs that failed, as `{ id, reason }`: those fail and the others are `completed`. Here the API answers with the emails it rejected.
+- It throws, or takes longer than `maxDurationMs`: every job of the batch fails.
+
+A job that fails is retried or marked `failed` like any other job, with its own count of attempts. `batchSize` is 1 unless you set it, and there is no `concurrency`: a batch is one call.
+
 ## The life of a workflow
 
 A definition lists the steps. A step runs after the step before it, unless it says what it depends on:

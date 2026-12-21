@@ -1,12 +1,12 @@
 import type { WithId } from "mongodb";
-import type { JobDocument, JobHandler, JobHandlerContext, Jobs, WorkOptions } from "./types.ts";
+import type { BatchJobHandler, JobDocument, JobHandler, JobHandlerContext, Jobs, WorkOptions } from "./types.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Logger } from "./logger.ts";
 import { DEFAULT_RETENTION_MS, DEFAULT_WORK_OPTIONS } from "./defaults.ts";
-import { inActiveSpan, tracedAttempt } from "./telemetry.ts";
+import { inActiveSpan, tracedAttempt, tracedBatch } from "./telemetry.ts";
 
-export function createWorker(jobs: Jobs, queueName: string, handler: JobHandler, options: WorkOptions, logger: Logger) {
+export function createWorker(jobs: Jobs, queueName: string, handler: Handler, options: WorkOptions, logger: Logger) {
   const settings = checked({ ...DEFAULT_WORK_OPTIONS, ...options });
   const stopping = new AbortController();
   let loop: Promise<void> | undefined;
@@ -29,24 +29,29 @@ export function createWorker(jobs: Jobs, queueName: string, handler: JobHandler,
       nextRescueAt = Date.now() + settings.rescuerIntervalMs;
     }
     const claim = await claimJobs(jobs, queueName, settings.batchSize);
-    if (claim.found) await runBatch(claim.attempts);
+    if (claim.attempts.length > 0) await runBatch(claim.attempts);
     return claim.found;
   }
 
   async function runBatch(attempts: Attempt[]) {
-    const completions: Completion[] = [];
+    const done: Done = { completed: [], logsAfterSave: [] };
+    if ("batch" in handler) await runJobsTogether(jobs, queueName, attempts, handler.batch, settings, logger, done);
+    else await runJobsOneByOne(attempts, handler.job, done);
+    await saveCompletions(jobs, done.completed);
+    for (const log of done.logsAfterSave) log();
+  }
+
+  async function runJobsOneByOne(attempts: Attempt[], jobHandler: JobHandler, done: Done) {
     let next = 0;
     async function runNextJobs() {
       while (!stopping.signal.aborted) {
         const attempt = attempts[next++];
         if (!attempt) return;
-        await runJob(jobs, attempt, handler, settings, logger, completions);
+        await runJob(jobs, attempt, jobHandler, settings, logger, done);
       }
     }
     await Promise.all(Array.from({ length: settings.concurrency }, runNextJobs));
     await releaseJobs(jobs, attempts.slice(next));
-    await saveCompletions(jobs, completions);
-    for (const { logCompleted } of completions) logCompleted();
   }
 
   return {
@@ -144,19 +149,11 @@ function attemptOf(job: WithId<JobDocument>) {
   };
 }
 
-async function runJob(
-  jobs: Jobs,
-  attempt: Attempt,
-  handler: JobHandler,
-  { maxAttempts, retryDelayMs, backoffMultiplier, maxDurationMs, onJobFailed }: WorkSettings,
-  logger: Logger,
-  completions: Completion[],
-) {
+async function runJob(jobs: Jobs, attempt: Attempt, handler: JobHandler, settings: WorkSettings, logger: Logger, done: Done) {
   const { publicJob, logContext, filter, completed } = attempt;
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(new Error(`Job exceeded maxDurationMs of ${maxDurationMs}`)), maxDurationMs);
+  const limit = timeLimit("Job", settings.maxDurationMs);
   const context: JobHandlerContext = {
-    signal: timeout.signal,
+    signal: limit.signal,
     async markAsCompleted(session) {
       const { matchedCount } = await jobs.updateOne(filter, completed(), { session });
       if (matchedCount === 0) throw new Error("Job is no longer running this attempt");
@@ -167,35 +164,108 @@ async function runJob(
     logger.debug("job.claimed", logContext);
 
     try {
-      await Promise.race([handler(publicJob, context), rejectOnAbort(timeout.signal)]);
-      completions.push({ ...attempt, logCompleted: inActiveSpan(() => logger.debug("job.completed", logContext)) });
+      await Promise.race([handler(publicJob, context), limit.expired]);
+      done.completed.push(attempt);
+      done.logsAfterSave.push(inActiveSpan(() => logger.debug("job.completed", logContext)));
     } catch (error) {
       failed(error);
-      const latestFailureReason = reasonOf(error);
-      const retry = logContext.attempt < maxAttempts;
-      const { matchedCount } = await jobs.updateOne(filter, {
-        $set: {
-          status: retry ? "pending" : "failed",
-          startAfter: new Date(Date.now() + retryDelayMs * backoffMultiplier ** (logContext.attempt - 1)),
-          latestFailureReason,
-        },
-      });
-      if (matchedCount === 0) return;
-      if (retry) {
-        logger.warn("job.attempt_failed", { ...logContext, reason: latestFailureReason });
-        return;
-      }
-      logger.error("job.failed", { ...logContext, reason: latestFailureReason });
-      await (async () => onJobFailed?.(publicJob, latestFailureReason))().catch((onJobFailedError: unknown) => {
-        logger.error("on_job_failed.threw", { ...logContext, reason: reasonOf(onJobFailedError) });
-      });
+      await saveFailure(jobs, attempt, reasonOf(error), settings, logger);
     } finally {
-      clearTimeout(timer);
+      limit.clear();
     }
   });
 }
 
-async function saveCompletions(jobs: Jobs, completions: Completion[]) {
+async function runJobsTogether(
+  jobs: Jobs,
+  queueName: string,
+  attempts: Attempt[],
+  handler: BatchJobHandler,
+  settings: WorkSettings,
+  logger: Logger,
+  done: Done,
+) {
+  const limit = timeLimit("Batch", settings.maxDurationMs);
+  const context: JobHandlerContext = {
+    signal: limit.signal,
+    async markAsCompleted(session) {
+      const { matchedCount } = await jobs.bulkWrite(
+        attempts.map(({ filter, completed }) => ({ updateOne: { filter, update: completed() } })),
+        { session, ordered: false },
+      );
+      if (matchedCount < attempts.length) throw new Error("Some jobs of the batch are no longer running this attempt");
+    },
+  };
+
+  await tracedBatch(
+    queueName,
+    attempts.map((attempt) => attempt.traceContext),
+    async (failed) => {
+      logger.debug("jobs.claimed", { queueName, claimed: attempts.length, jobIds: attempts.map(({ publicJob }) => publicJob.id) });
+
+      const reasons = new Map<string, string>();
+      try {
+        const result = await Promise.race([
+          handler(
+            attempts.map((attempt) => attempt.publicJob),
+            context,
+          ),
+          limit.expired,
+        ]);
+        for (const { id, reason } of result ? result.failed : []) reasons.set(id, reason);
+      } catch (error) {
+        failed(error);
+        for (const { publicJob } of attempts) reasons.set(publicJob.id, reasonOf(error));
+      } finally {
+        limit.clear();
+      }
+
+      const completed = attempts.filter(({ publicJob }) => !reasons.has(publicJob.id));
+      for (const attempt of attempts) {
+        const reason = reasons.get(attempt.publicJob.id);
+        if (reason !== undefined) await saveFailure(jobs, attempt, reason, settings, logger);
+      }
+      if (completed.length === 0) return;
+      done.completed.push(...completed);
+      const jobIds = completed.map(({ publicJob }) => publicJob.id);
+      done.logsAfterSave.push(inActiveSpan(() => logger.debug("jobs.completed", { queueName, completed: jobIds.length, jobIds })));
+    },
+  );
+}
+
+function timeLimit(subject: "Batch" | "Job", maxDurationMs: number) {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(new Error(`${subject} exceeded maxDurationMs of ${maxDurationMs}`)), maxDurationMs);
+  return { signal: timeout.signal, expired: rejectOnAbort(timeout.signal), clear: () => clearTimeout(timer) };
+}
+
+async function saveFailure(
+  jobs: Jobs,
+  { publicJob, logContext, filter }: Attempt,
+  reason: string,
+  { maxAttempts, retryDelayMs, backoffMultiplier, onJobFailed }: WorkSettings,
+  logger: Logger,
+) {
+  const retry = logContext.attempt < maxAttempts;
+  const { matchedCount } = await jobs.updateOne(filter, {
+    $set: {
+      status: retry ? "pending" : "failed",
+      startAfter: new Date(Date.now() + retryDelayMs * backoffMultiplier ** (logContext.attempt - 1)),
+      latestFailureReason: reason,
+    },
+  });
+  if (matchedCount === 0) return;
+  if (retry) {
+    logger.warn("job.attempt_failed", { ...logContext, reason });
+    return;
+  }
+  logger.error("job.failed", { ...logContext, reason });
+  await (async () => onJobFailed?.(publicJob, reason))().catch((onJobFailedError: unknown) => {
+    logger.error("on_job_failed.threw", { ...logContext, reason: reasonOf(onJobFailedError) });
+  });
+}
+
+async function saveCompletions(jobs: Jobs, completions: Attempt[]) {
   if (completions.length === 0) return;
   await jobs.bulkWrite(
     completions.map(({ filter, completed }) => ({ updateOne: { filter, update: completed() } })),
@@ -217,4 +287,6 @@ type WorkSettings = typeof DEFAULT_WORK_OPTIONS & Pick<WorkOptions, "onJobFailed
 
 type Attempt = ReturnType<typeof attemptOf>;
 
-type Completion = Attempt & { logCompleted: () => void };
+type Done = { completed: Attempt[]; logsAfterSave: (() => void)[] };
+
+type Handler = { batch: BatchJobHandler } | { job: JobHandler };

@@ -107,6 +107,37 @@ describe("log what the queue does", () => {
     expect(logs).toContainEqual({ level: "warn", message: "jobs.rescued", context: { queueName: "emails", rescued: 1 } });
   });
 
+  it("logs a batch once when it is claimed and once when it is completed, and each failed job on its own", async () => {
+    logs.length = 0;
+    const { jobIds } = await inTransaction(client, (session) =>
+      queue.enqueue(
+        "emails",
+        ["first", "second", "third"].map((order) => ({ name: "sendOrderConfirmation", payload: { order } })),
+        { session },
+      ),
+    );
+    const [first, second, third] = jobIds;
+    const worker = queue.workBatch("emails", () => ({ failed: [{ id: second ?? "", reason: "Address rejected" }] }), {
+      pollingIntervalMs: 10,
+      batchSize: 10,
+      maxAttempts: 1,
+    });
+    workers.push(worker);
+    worker.start();
+    await expect.poll(() => db.collection("jobs").countDocuments({ status: "completed" }), { interval: 10 }).toBe(2);
+    await worker.stop();
+
+    expect(logs.slice(2, -1)).toEqual([
+      { level: "debug", message: "jobs.claimed", context: { queueName: "emails", claimed: 3, jobIds } },
+      {
+        level: "error",
+        message: "job.failed",
+        context: { queueName: "emails", jobId: second, name: "sendOrderConfirmation", attempt: 1, reason: "Address rejected" },
+      },
+      { level: "debug", message: "jobs.completed", context: { queueName: "emails", completed: 2, jobIds: [first, third] } },
+    ]);
+  });
+
   function recordingLogger(): Logger {
     return {
       debug: (message, context) => logs.push({ level: "debug", message, context }),

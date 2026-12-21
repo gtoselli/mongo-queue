@@ -1,5 +1,5 @@
 import { type Db, ObjectId, type WithId } from "mongodb";
-import type { EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
+import type { BatchJobHandler, EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
 import { DEFAULT_RETENTION_MS } from "./defaults.ts";
 import { tracedEnqueue } from "./telemetry.ts";
 import { type Logger, SILENT_LOGGER } from "./logger.ts";
@@ -55,7 +55,11 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
     },
 
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
-      return createWorker(jobs, queueName, handler, options, logger);
+      return createWorker(jobs, queueName, { job: handler }, options, logger);
+    },
+
+    workBatch(queueName: string, handler: BatchJobHandler, options: Omit<WorkOptions, "concurrency"> = {}) {
+      return createWorker(jobs, queueName, { batch: handler }, options, logger);
     },
   };
 }

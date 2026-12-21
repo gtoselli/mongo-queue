@@ -26,6 +26,10 @@ export type JobState = Job & {
 
 export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
 
+export type BatchJobHandler = (jobs: Job[], context: JobHandlerContext) => BatchJobResult | Promise<BatchJobResult>;
+
+export type BatchJobResult = void | { failed: { id: string; reason: string }[] };
+
 export type JobHandlerContext = {
   signal: AbortSignal;
   markAsCompleted: (session: ClientSession) => Promise<void>;

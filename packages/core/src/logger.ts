@@ -9,6 +9,8 @@ export type LogEvents = {
     "jobs.enqueued": { queueName: string; enqueued: number; duplicates: number; jobIds: string[] };
     "job.claimed": JobLogContext;
     "job.completed": JobLogContext;
+    "jobs.claimed": { queueName: string; claimed: number; jobIds: string[] };
+    "jobs.completed": { queueName: string; completed: number; jobIds: string[] };
   };
   info: {
     "migration.applied": { schemaName: string; version: number };

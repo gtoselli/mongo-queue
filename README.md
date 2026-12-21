@@ -81,6 +81,7 @@ What a step returns is saved and passed to the following steps. A step that fail
 - Retries with exponential backoff, and a time limit for each attempt.
 - Jobs left running by a worker that died are picked up again.
 - A worker can take jobs in batches and run several at once.
+- A handler can receive a whole batch, for APIs that take many items in one call.
 - Idempotency keys: enqueue or start twice, run once.
 - Jobs can be scheduled to start later, and are delivered in order.
 - A handler can complete its job in the same transaction as its own writes, so they happen exactly once.
