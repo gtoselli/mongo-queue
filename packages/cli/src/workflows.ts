@@ -1,3 +1,4 @@
+import { MongoWorkflows } from "@mongo-queue/workflows";
 import { BSON, ObjectId, type WithId } from "mongodb";
 import { durationOf, onOneLine, secondOf } from "./format.ts";
 import { type ConnectedContext, inDatabaseOf } from "./mongo.ts";
@@ -57,6 +58,7 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
           ["Version:", String(version)],
           ["Status:", workflow.status],
           ["Started:", startedAt.toISOString()],
+          ["Retried:", retriesOf(workflow.manualRetries ?? [])],
           ["Idempotency key:", workflow.idempotencyKey ?? ""],
         ].filter(([, value]) => value !== ""),
       ),
@@ -84,6 +86,24 @@ export function showWorkflow(context: ConnectedContext, id: string | undefined) 
   });
 }
 
+export function retryWorkflow(context: ConnectedContext, id: string | undefined) {
+  if (!id) throw new Error("Usage: mongo-queue workflows retry <id>");
+  if (!ObjectId.isValid(id) || id.length !== 24) throw new Error(`${id} is not the id of a workflow`);
+
+  return inDatabaseOf(context, async (db) => {
+    const workflow = await db.collection<Workflow>("workflows").findOne({ _id: new ObjectId(id) });
+    if (!workflow) throw new Error(`There is no workflow with id ${id} in context ${context.name}`);
+    const { retried } = await MongoWorkflows({ db, workflows: [] }).retry(id);
+    if (!retried) throw new Error(`Workflow ${id} is ${workflow.status}: only a failed workflow can be retried`);
+    return `Workflow ${id} is running again`;
+  });
+}
+
+function retriesOf(manualRetries: Date[]) {
+  const last = manualRetries.at(-1)?.toISOString() ?? "";
+  return manualRetries.length > 1 ? `${manualRetries.length} times, the last at ${last}` : last;
+}
+
 function stepsOf(workflow: Workflow, definition: Definition | null, jobs: WithId<StepJob>[]) {
   const names = definition?.steps ?? [];
   const dependenciesOf = (index: number) => definition?.dependencies?.[index] ?? names.slice(Math.max(index - 1, 0), index);
@@ -105,6 +125,7 @@ type Workflow = {
   status: string;
   startedAt: Date;
   finishedAt?: Date;
+  manualRetries?: Date[];
   results?: Record<string, unknown>;
   completedSteps?: string[];
   idempotencyKey?: string;

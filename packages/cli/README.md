@@ -112,6 +112,12 @@ Finished 6.1s after it started
 
 A step with nothing under `AFTER` starts at once, so `reserveStock` and `chargeCard` do not wait for each other. For a failed workflow, the last line is the command that prints the attempts of the failed step one by one.
 
+`workflows retry` makes a failed workflow go on from where it stopped: the step that failed gets one more attempt, and the steps already completed are not run again.
+
+```sh
+mongo-queue workflows retry 6b2900cb5c5cfb62a5e20c89
+```
+
 ## All the commands
 
 As `mongo-queue` prints them when called without a command:
@@ -130,6 +136,7 @@ Usage: mongo-queue <command>
   jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
   workflows list [--status <status>]               List the workflows, the failed ones unless told otherwise
   workflows show <id>                              Show one workflow, with its input and what each step did
+  workflows retry <id>                             Make a failed workflow go on from where it stopped
 
   status, jobs and workflows work on the current context, or on the one given with --context <name>
 ```

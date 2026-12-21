@@ -4,7 +4,7 @@ import { addContext, contextNamed, listContexts, removeContext, useContext } fro
 import { listJobs, showJob } from "./jobs.ts";
 import { retryJobs } from "./retry.ts";
 import { statusOf } from "./status.ts";
-import { listWorkflows, showWorkflow } from "./workflows.ts";
+import { listWorkflows, retryWorkflow, showWorkflow } from "./workflows.ts";
 
 try {
   console.log(await run(process.argv.slice(2)));
@@ -37,6 +37,7 @@ async function run(args: string[]) {
   if (command === "jobs" && action === "retry") return retryJobs(await contextNamed(values.context), name, values);
   if (command === "workflows" && action === "list") return listWorkflows(await contextNamed(values.context), values);
   if (command === "workflows" && action === "show") return showWorkflow(await contextNamed(values.context), name);
+  if (command === "workflows" && action === "retry") return retryWorkflow(await contextNamed(values.context), name);
   if (command !== "context") return usage();
 
   if (action === "list") return listContexts();
@@ -63,6 +64,7 @@ function usage() {
   jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
   workflows list [--status <status>]               List the workflows, the failed ones unless told otherwise
   workflows show <id>                              Show one workflow, with its input and what each step did
+  workflows retry <id>                             Make a failed workflow go on from where it stopped
 
   status, jobs and workflows work on the current context, or on the one given with --context <name>`;
 }
