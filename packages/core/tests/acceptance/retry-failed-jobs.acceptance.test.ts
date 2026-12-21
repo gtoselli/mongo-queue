@@ -97,6 +97,25 @@ describe("retry the failed jobs", () => {
     expect(await statusOf(jobId)).toBe("completed");
   });
 
+  it("retries a job inside a transaction, and not at all when the transaction aborts", async () => {
+    const [jobId = ""] = await enqueueJobs("emails", 1);
+    work("emails");
+    await expect.poll(() => statusOf(jobId), { interval: 10 }).toBe("failed");
+    await stopWorkers();
+
+    const aborted = inTransaction(client, async (session) => {
+      await queue.retryJob(jobId, { session });
+      throw new Error("The order was not saved");
+    });
+    await expect(aborted).rejects.toThrow("The order was not saved");
+    expect(await statusOf(jobId)).toBe("failed");
+
+    const result = await inTransaction(client, (session) => queue.retryJob(jobId, { session }));
+
+    expect(result).toEqual({ retried: true });
+    expect(await statusOf(jobId)).toBe("pending");
+  });
+
   it("retries all the failed jobs of a queue, and only those", async () => {
     const emails = await enqueueJobs("emails", 3);
     const [invoice] = await enqueueJobs("invoices", 1);

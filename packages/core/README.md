@@ -150,7 +150,7 @@ await queue.retryJob(jobId); // { retried: true }
 await queue.retryFailedJobs("emails"); // { retried: 12 }
 ```
 
-A `failed` job is kept until someone retries it. A retried job gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is.
+A `failed` job is kept until someone retries it. A retried job gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is. `retryJob` also takes a session, to retry a job inside your transaction.
 
 The [command line](../cli/README.md) does the same from a terminal.
 

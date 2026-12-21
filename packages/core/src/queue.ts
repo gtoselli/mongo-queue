@@ -1,4 +1,4 @@
-import { type Db, ObjectId, type WithId } from "mongodb";
+import { type ClientSession, type Db, ObjectId, type WithId } from "mongodb";
 import type { BatchJobHandler, EnqueueOptions, JobDocument, JobHandler, JobParams, JobState, WorkOptions } from "./types.ts";
 import { DEFAULT_RETENTION_MS } from "./defaults.ts";
 import { tracedEnqueue } from "./telemetry.ts";
@@ -56,8 +56,10 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
       for await (const job of jobs.find({ queueName, status: "failed" })) yield stateOf(job);
     },
 
-    async retryJob(id: string) {
-      const { modifiedCount } = await jobs.updateOne({ _id: new ObjectId(id), status: "failed" }, retried());
+    async retryJob(id: string, { session }: { session?: ClientSession } = {}) {
+      const { modifiedCount } = await jobs.updateOne({ _id: new ObjectId(id), status: "failed" }, retried(), {
+        ...(session && { session }),
+      });
       return { retried: modifiedCount === 1 };
     },
 
