@@ -7,7 +7,7 @@ import { DEFAULT_RETENTION_MS, DEFAULT_WORK_OPTIONS } from "./defaults.ts";
 import { inActiveSpan, tracedAttempt, tracedBatch } from "./telemetry.ts";
 
 export function createWorker(jobs: Jobs, queueName: string, handler: Handler, options: WorkOptions, logger: Logger) {
-  const settings = checked({ ...DEFAULT_WORK_OPTIONS, ...options });
+  const settings = settingsOf(options, "batch" in handler);
   const stopping = new AbortController();
   let loop: Promise<void> | undefined;
 
@@ -68,11 +68,20 @@ export function createWorker(jobs: Jobs, queueName: string, handler: Handler, op
   };
 }
 
-function checked(settings: WorkSettings) {
-  for (const option of ["batchSize", "concurrency"] as const) {
-    if (!Number.isInteger(settings[option]) || settings[option] < 1) {
-      throw new Error(`${option} is ${settings[option]}: it must be a whole number, 1 or more`);
-    }
+function settingsOf(options: WorkOptions, oneCallPerBatch: boolean): WorkSettings {
+  const settings = { ...DEFAULT_WORK_OPTIONS, ...options };
+  const { batchSize, concurrency, maxDurationMs } = settings;
+  for (const [option, value] of Object.entries({ batchSize, concurrency })) {
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${option} is ${value}: it must be a whole number, 1 or more`);
+  }
+  if (batchSize === 1) return settings;
+
+  const batchMaxDurationMs = (oneCallPerBatch ? 1 : Math.ceil(batchSize / concurrency)) * maxDurationMs;
+  if (options.rescueAfterMs === undefined) return { ...settings, rescueAfterMs: Math.max(settings.rescueAfterMs, batchMaxDurationMs) };
+  if (options.rescueAfterMs < batchMaxDurationMs) {
+    throw new Error(
+      `rescueAfterMs is ${options.rescueAfterMs}: it must be at least ${batchMaxDurationMs}, the time a batch can take with batchSize ${batchSize}, concurrency ${concurrency} and maxDurationMs ${maxDurationMs}`,
+    );
   }
   return settings;
 }

@@ -66,7 +66,7 @@ queue.work("emails", (job) => sendEmail(job.payload), { batchSize: 100, concurre
 
 The worker claims a batch, runs it, saves all the completed jobs in a single write, then claims the next batch. This has three consequences:
 
-- Every job of a batch is `running` from the claim, also while it waits for its turn. Keep `rescueAfterMs` longer than the time a whole batch can take, or a waiting job is given to another worker.
+- Every job of a batch is `running` from the claim, also while it waits for its turn. So that a waiting job is not given to another worker, `rescueAfterMs` is raised to the time a whole batch can take: `batchSize` divided by `concurrency`, times `maxDurationMs`. With `batchSize: 100` and nothing else, that is 100 minutes before the jobs of a dead worker are picked up again: lower `maxDurationMs` or raise `concurrency` to shorten it. A `rescueAfterMs` you set yourself is refused if it is shorter than that.
 - If the process dies, the jobs of the batch that already ran but were not saved yet run again. A handler must cope with running twice, as it already must after any crash.
 - When a worker stops, the handlers already running finish, and the jobs not started yet go back to `pending` without using an attempt.
 

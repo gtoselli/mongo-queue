@@ -130,6 +130,31 @@ describe("claim and complete jobs in batches", () => {
     expect(() => queue.work("emails", () => {}, { batchSize: 2.5 })).toThrow("batchSize is 2.5: it must be a whole number, 1 or more");
   });
 
+  it("leaves a job that waits in a batch alone for as long as the whole batch can take", async () => {
+    await enqueueOrders(2);
+    await waitingInABatchSince(6 * 60_000);
+    const worker = queue.work("emails", () => {}, { pollingIntervalMs: 10, rescuerIntervalMs: 10, batchSize: 10, maxDurationMs: 60_000 });
+    workers.push(worker);
+    worker.start();
+
+    await expect.poll(() => db.collection("jobs").countDocuments({ status: "completed" }), { interval: 10 }).toBe(1);
+    expect(await db.collection("jobs").countDocuments({ status: "running", "payload.orderNumber": 0 })).toBe(1);
+
+    await waitingInABatchSince(11 * 60_000);
+
+    await expect.poll(() => db.collection("jobs").countDocuments({ status: "completed" }), { interval: 10 }).toBe(2);
+  });
+
+  it("refuses a rescueAfterMs shorter than the time a whole batch can take", () => {
+    const options = { batchSize: 10, maxDurationMs: 60_000, rescueAfterMs: 300_000 };
+
+    expect(() => queue.work("emails", () => {}, options)).toThrow(
+      "rescueAfterMs is 300000: it must be at least 600000, the time a batch can take with batchSize 10, concurrency 1 and maxDurationMs 60000",
+    );
+    expect(() => queue.work("emails", () => {}, { ...options, concurrency: 2 })).not.toThrow();
+    expect(() => queue.workBatch("emails", () => {}, options)).not.toThrow();
+  });
+
   function enqueueOrders(count: number) {
     return inTransaction(client, (session) =>
       queue.enqueue(
@@ -138,6 +163,15 @@ describe("claim and complete jobs in batches", () => {
         { session },
       ),
     );
+  }
+
+  async function waitingInABatchSince(milliseconds: number) {
+    await db
+      .collection("jobs")
+      .updateOne(
+        { "payload.orderNumber": 0 },
+        { $set: { status: "running", attempts: 1, runningAt: new Date(Date.now() - milliseconds) } },
+      );
   }
 
   async function attemptsByOrder() {

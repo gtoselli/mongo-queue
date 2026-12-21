@@ -107,11 +107,12 @@ describe("handle the jobs of a queue a batch at a time", () => {
     workers.push(worker);
     worker.start();
 
-    await expect.poll(() => failed, { interval: 10 }).toEqual([{ payload: { orderNumber: 0 }, reason: "Address rejected" }]);
+    await expect.poll(() => db.collection("jobs").countDocuments({ status: "completed" }), { interval: 10 }).toBe(1);
     expect(await jobsByOrder()).toEqual([
       { status: "failed", attempts: 1, latestFailureReason: "Address rejected" },
       { status: "completed", attempts: 1 },
     ]);
+    expect(failed).toEqual([{ payload: { orderNumber: 0 }, reason: "Address rejected" }]);
   });
 
   it("fails every job of a batch that takes longer than maxDurationMs", async () => {
