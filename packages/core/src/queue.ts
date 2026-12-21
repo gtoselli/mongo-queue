@@ -56,6 +56,16 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
       for await (const job of jobs.find({ queueName, status: "failed" })) yield stateOf(job);
     },
 
+    async retryJob(id: string) {
+      const { modifiedCount } = await jobs.updateOne({ _id: new ObjectId(id), status: "failed" }, retried());
+      return { retried: modifiedCount === 1 };
+    },
+
+    async retryFailedJobs(queueName: string) {
+      const { modifiedCount } = await jobs.updateMany({ queueName, status: "failed" }, retried());
+      return { retried: modifiedCount };
+    },
+
     work(queueName: string, handler: JobHandler, options: WorkOptions = {}) {
       return createWorker(jobs, queueName, { job: handler }, options, logger);
     },
@@ -64,6 +74,11 @@ export function MongoQueue({ db, logger = SILENT_LOGGER }: { db: Db; logger?: Lo
       return createWorker(jobs, queueName, { batch: handler }, options, logger);
     },
   };
+}
+
+function retried() {
+  const now = new Date();
+  return { $set: { status: "pending" as const, startAfter: now }, $unset: { finishedAt: true as const }, $push: { manualRetries: now } };
 }
 
 function stateOf(job: WithId<JobDocument>) {
