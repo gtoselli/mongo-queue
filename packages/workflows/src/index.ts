@@ -56,7 +56,7 @@ export function MongoWorkflows({
       if (!definition) throw new Error(`Workflow ${name} is not registered`);
 
       const _id = new ObjectId();
-      const instance = { version: definition.version, input, status: "running" as const };
+      const instance = { version: definition.version, input, status: "running" as const, startedAt: new Date() };
       if (idempotencyKey === undefined) {
         await instances.insertOne({ _id, name, ...instance }, { session });
       } else {
@@ -195,7 +195,7 @@ async function runStep(
       });
       await enqueueSteps(queue, definition, unblockedSteps, _id, session);
       workflowCompleted = completedSteps.length === definition.steps.length;
-      if (workflowCompleted) await instances.updateOne({ _id }, { $set: { status: "completed" } }, { session });
+      if (workflowCompleted) await instances.updateOne({ _id }, { $set: { status: "completed", finishedAt: new Date() } }, { session });
     }
     await markAsCompleted(session);
   }
@@ -239,7 +239,7 @@ async function failWorkflowOf(instances: Instances, job: FailedJob, logger: Work
   const reason = job.latestFailureReason ?? "";
   const failed = await instances.findOneAndUpdate(
     { _id: workflowIdOf(job.payload), status: "running" },
-    { $set: { status: "failed", failedStep: job.name, failureReason: reason } },
+    { $set: { status: "failed", failedStep: job.name, failureReason: reason, finishedAt: new Date() } },
     { projection: { name: 1, version: 1 } },
   );
   if (!failed) return;
@@ -329,6 +329,8 @@ type WorkflowDocument = {
   version: number;
   input: unknown;
   status: "running" | "completed" | "failed";
+  startedAt: Date;
+  finishedAt?: Date;
   results?: Record<string, unknown>;
   completedSteps?: string[];
   idempotencyKey?: string;

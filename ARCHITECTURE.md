@@ -144,6 +144,8 @@ stateDiagram-v2
   running --> failed: a step has no attempts left
 ```
 
+A workflow remembers when it was started (`startedAt`) and when it was completed or failed (`finishedAt`).
+
 A step can also save its own data and complete itself in the same transaction, by calling `complete(session, result)`: its data and the progress of the workflow are then committed together, or not at all.
 
 The command line shows the failed workflows and the steps of one workflow. Two indexes exist only for that: one on the failed workflows, and one on the `workflowId` in the payload of the jobs, to find the jobs of the steps of a workflow.
