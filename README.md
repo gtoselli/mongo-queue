@@ -20,6 +20,8 @@ await client.withSession((session) =>
 queue.work("emails", async (job) => sendEmail(job.payload)).start();
 ```
 
+How to enqueue, run and retry jobs, with all the options, is in the [README of core](packages/core/README.md).
+
 ## Why
 
 mongo-queue keeps the jobs in the same database as your data, and you enqueue a job in the same transaction that writes your data. The two can never disagree: if the transaction commits, the job will run; if it aborts, the job never existed; and no worker sees the job before the commit.
@@ -74,6 +76,8 @@ workflows.work().start();
 ```
 
 What a step returns is saved and passed to the following steps. A step that fails is retried; when it runs out of attempts the workflow is marked as failed, with the step and the reason.
+
+How to order the steps, pass results between them and change a workflow that is already running is in the [README of workflows](packages/workflows/README.md).
 
 ## Command line
 

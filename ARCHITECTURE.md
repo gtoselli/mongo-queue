@@ -2,8 +2,8 @@
 
 Two packages, one on top of the other:
 
-- **core** is a job queue: you enqueue a job, a worker runs it.
-- **workflows** runs a list of steps in the right order. Each step is a job of the queue.
+- **core** is a [job queue](packages/core/README.md): you enqueue a job, a worker runs it.
+- **workflows** runs a [list of steps](packages/workflows/README.md) in the right order. Each step is a job of the queue.
 
 Everything is stored in MongoDB. There is no other moving part.
 
@@ -85,63 +85,19 @@ Only the failed attempts are kept as a list: the attempt that completes is told 
 
 ### Retrying a failed job
 
-A `failed` job stays there until someone retries it:
-
-```ts
-await queue.retryJob(jobId); // { retried: true }
-await queue.retryFailedJobs("emails"); // { retried: 12 }
-```
-
-The job goes back to `pending`, due now, and is no longer finished. It keeps its count of attempts and its failures, so it gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is.
+A `failed` job stays there until someone retries it, with `retryJob`, with `retryFailedJobs` or from the command line. The job goes back to `pending`, due now, and is no longer finished. It keeps its count of attempts and its failures, so it gets one more attempt: if that fails, the job is `failed` again. A job that is not `failed` is left as it is.
 
 The steps of a workflow are jobs too, but retrying one does not bring its workflow back: the command line refuses the queues of the workflows.
 
-### Batches and concurrency
+### Batches
 
-By default a worker handles one job at a time. Two options change that:
-
-```ts
-queue.work("emails", (job) => sendEmail(job.payload), { batchSize: 100, concurrency: 10 });
-```
-
-- `batchSize` is how many jobs the worker claims in one go. Fewer trips to the database, so more jobs per second.
-- `concurrency` is how many handlers of a batch run at the same time. With 1, the jobs of a batch run in order; with more, they do not.
+A worker can take many jobs in one go and run several handlers at once, or pass a whole batch to one handler: the [README of core](packages/core/README.md#batches-and-concurrency) tells how.
 
 The worker claims a batch, runs it, saves all the completed jobs in a single write, then claims the next batch. This has three consequences:
 
-- Every job of a batch is `running` from the claim, also while it waits for its turn. So that a waiting job is not given to another worker, `rescueAfterMs` is raised to the time a whole batch can take: `batchSize` divided by `concurrency`, times `maxDurationMs`. With `batchSize: 100` and nothing else, that is 100 minutes before the jobs of a dead worker are picked up again: lower `maxDurationMs` or raise `concurrency` to shorten it. A `rescueAfterMs` you set yourself is refused if it is shorter than that.
+- Every job of a batch is `running` from the claim, also while it waits for its turn. So that a waiting job is not given to another worker, `rescueAfterMs` is raised to the time a whole batch can take.
 - If the process dies, the jobs of the batch that already ran but were not saved yet run again. A handler must cope with running twice, as it already must after any crash.
 - When a worker stops, the handlers already running finish, and the jobs not started yet go back to `pending` without using an attempt.
-
-To do even more in parallel, start more workers.
-
-### Handling a batch in one call
-
-Some APIs take many items in one call. `workBatch` passes the whole batch to the handler, in order, instead of one job at a time:
-
-```ts
-queue.workBatch(
-  "emails",
-  async (jobs, { signal }) => {
-    const response = await fetch("https://api.example.com/emails/batch", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(jobs.map((job) => ({ id: job.id, email: job.payload }))),
-      signal,
-    });
-    if (!response.ok) throw new Error(`The email API answered ${response.status}`);
-    const { rejected } = await response.json();
-    return { failed: rejected };
-  },
-  { batchSize: 100 },
-);
-```
-
-- The handler returns nothing: every job of the batch is `completed`.
-- It returns the jobs that failed, as `{ id, reason }`: those fail and the others are `completed`. Here the API answers with the emails it rejected.
-- It throws, or takes longer than `maxDurationMs`: every job of the batch fails.
-
-A job that fails is retried or marked `failed` like any other job, with its own count of attempts. `batchSize` is 1 unless you set it, and there is no `concurrency`: a batch is one call.
 
 ## The life of a workflow
 
