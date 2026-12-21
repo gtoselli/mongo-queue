@@ -88,6 +88,7 @@ function settingsOf(options: WorkOptions, oneCallPerBatch: boolean): WorkSetting
 
 async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, rescueAfterMs }: WorkSettings, logger: Logger) {
   const now = new Date();
+  const reason = `Job was still running after rescueAfterMs of ${rescueAfterMs}`;
   const outOfAttempts = { $gte: ["$attempts", maxAttempts] };
   const { modifiedCount } = await jobs.updateMany(
     { queueName, status: "running", runningAt: { $lte: new Date(now.getTime() - rescueAfterMs) } },
@@ -96,7 +97,10 @@ async function rescueStuckJobs(jobs: Jobs, queueName: string, { maxAttempts, res
         $set: {
           status: { $cond: [outOfAttempts, "failed", "pending"] },
           finishedAt: { $cond: [outOfAttempts, now, "$$REMOVE"] },
-          latestFailureReason: `Job was still running after rescueAfterMs of ${rescueAfterMs}`,
+          latestFailureReason: reason,
+          failures: {
+            $concatArrays: [{ $ifNull: ["$failures", []] }, [{ attempt: "$attempts", startedAt: "$runningAt", failedAt: now, reason }]],
+          },
         },
       },
     ],
@@ -153,6 +157,7 @@ function attemptOf(job: WithId<JobDocument>) {
   return {
     publicJob,
     traceContext: job.traceContext,
+    startedAt: job.runningAt,
     logContext: { queueName: job.queueName, jobId: publicJob.id, name: job.name, attempt: job.attempts },
     filter: { _id: job._id, status: "running" as const, attempts: job.attempts },
     completed: () => {
@@ -255,7 +260,7 @@ function timeLimit(subject: "Batch" | "Job", maxDurationMs: number) {
 
 async function saveFailure(
   jobs: Jobs,
-  { publicJob, logContext, filter }: Attempt,
+  { publicJob, logContext, filter, startedAt }: Attempt,
   reason: string,
   { maxAttempts, retryDelayMs, backoffMultiplier, onJobFailed }: WorkSettings,
   logger: Logger,
@@ -270,6 +275,7 @@ async function saveFailure(
           latestFailureReason: reason,
         }
       : { status: "failed", finishedAt: failedAt, latestFailureReason: reason },
+    $push: { failures: { attempt: logContext.attempt, ...(startedAt && { startedAt }), failedAt, reason } },
   });
   if (matchedCount === 0) return;
   if (retry) {

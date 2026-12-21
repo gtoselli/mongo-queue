@@ -64,6 +64,7 @@ export type JobDocument = {
   finishedAt?: Date;
   claimToken?: string;
   latestFailureReason?: string;
+  failures?: { attempt: number; startedAt?: Date; failedAt: Date; reason: string }[];
   idempotencyKey?: string;
   retentionMs?: number;
   deleteAfter?: Date;
