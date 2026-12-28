@@ -29,7 +29,7 @@ mongo-queue status --context globex-prod
 
 ```
 Context: acme-prod (database acme)
-Schema version: 5
+Schema version: 6
 
 QUEUE     PENDING  RUNNING  COMPLETED  FAILED
 emails          5        0        120       1
@@ -48,6 +48,8 @@ mongo-queue jobs list --queue emails
 ID                        NAME                   ATTEMPTS  FINISHED AT           REASON
 6b2900cb5c5cfb62a5e20c89  sendOrderConfirmation         3  2026-03-01T09:05:02Z  Address rejected
 ```
+
+With `--group` in place of `--queue`, it shows the jobs of a [group](../core/README.md#follow-a-group-of-jobs), in all its queues. With both, only those of the group in that queue.
 
 `jobs show` prints one job with its payload and its life as a log: when it was enqueued, each attempt with how long it waited and ran, and why it failed.
 
@@ -86,6 +88,23 @@ mongo-queue jobs retry --queue emails --yes
 ```
 
 For a queue, it first says how many jobs it would retry, and in which context: it retries them only with `--yes`.
+
+## Groups
+
+`groups show` tells how far a group of jobs has got:
+
+```sh
+mongo-queue groups show import-7
+```
+
+```
+Group: import-7
+
+PENDING  RUNNING  COMPLETED  FAILED
+      0        0         78       2
+
+See the failed jobs with: mongo-queue jobs list --group import-7
+```
 
 ## Workflows
 
@@ -133,12 +152,14 @@ Usage: mongo-queue <command>
   context remove <name>                            Forget a context
   status                                           Show the jobs of each queue, by status
   jobs list --queue <queue> [--status <status>]    List the jobs of a queue, the failed ones unless told otherwise
+  jobs list --group <group> [--status <status>]    List the jobs of a group, in all its queues unless --queue is given
   jobs show <id>                                   Show everything about one job, with its payload
   jobs retry <id>                                  Make a failed job run again
   jobs retry --queue <queue> --yes                 Make all the failed jobs of a queue run again
+  groups show <group>                              Show how many jobs of a group are in each status
   workflows list [--status <status>]               List the workflows, the failed ones unless told otherwise
   workflows show <id>                              Show one workflow, with its input and what each step did
   workflows retry <id>                             Make a failed workflow go on from where it stopped
 
-  status, jobs and workflows work on the current context, or on the one given with --context <name>
+  status, jobs, groups and workflows work on the current context, or on the one given with --context <name>
 ```

@@ -215,7 +215,7 @@ describe("look at the jobs of a queue", () => {
 
   it("refuses a list without a queue, a status or a limit it does not know, and a job that does not exist", async () => {
     expect((await runCli(configPath, "jobs", "list")).stderr).toBe(
-      "Usage: mongo-queue jobs list --queue <queue> [--status pending|running|completed|failed] [--limit <number>]\n",
+      "Usage: mongo-queue jobs list --queue <queue> [--status pending|running|completed|failed] [--limit <number>], or mongo-queue jobs list --group <group> [--status pending|running|completed|failed] [--limit <number>]\n",
     );
     expect((await runCli(configPath, "jobs", "list", "--queue", "emails", "--status", "broken")).stderr).toBe(
       "There is no status named broken: use pending, running, completed or failed\n",

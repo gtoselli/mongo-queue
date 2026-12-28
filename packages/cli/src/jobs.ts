@@ -3,16 +3,26 @@ import { durationOf, onOneLine, secondOf } from "./format.ts";
 import { type ConnectedContext, inDatabaseOf } from "./mongo.ts";
 import { inColumns, table } from "./table.ts";
 
-export function listJobs(context: ConnectedContext, { queue, status = "failed", limit = "20" }: ListOptions) {
-  if (!queue) throw new Error(`Usage: mongo-queue jobs list --queue <queue> [--status ${STATUSES.join("|")}] [--limit <number>]`);
+export function listJobs(context: ConnectedContext, { queue, group, status = "failed", limit = "20" }: ListOptions) {
+  if (!queue && !group) {
+    const options = `[--status ${STATUSES.join("|")}] [--limit <number>]`;
+    throw new Error(`Usage: mongo-queue jobs list --queue <queue> ${options}, or mongo-queue jobs list --group <group> ${options}`);
+  }
   if (!STATUSES.includes(status)) {
     throw new Error(`There is no status named ${status}: use ${STATUSES.slice(0, -1).join(", ")} or ${STATUSES.at(-1)}`);
   }
   if (!/^[1-9]\d*$/.test(limit)) throw new Error(`The limit is ${limit}: it must be a whole number, 1 or more`);
 
   return inDatabaseOf(context, async (db) => {
-    const jobs = await db.collection<Job>("jobs").find({ queueName: queue, status }).sort({ _id: -1 }).limit(Number(limit)).toArray();
-    if (jobs.length === 0) return `No ${status} jobs in queue ${queue}`;
+    const jobs = await db
+      .collection<Job>("jobs")
+      .find({ ...(queue && { queueName: queue }), ...(group && { groupId: group }), status })
+      .sort({ _id: -1 })
+      .limit(Number(limit))
+      .toArray();
+    if (jobs.length === 0) {
+      return `No ${status} jobs in ${[queue && `queue ${queue}`, group && `group ${group}`].filter(Boolean).join(" and ")}`;
+    }
     const [timeHeader, timeField] = TIME_BY_STATUS[status] ?? ["FINISHED AT", "finishedAt"];
     return table(
       ["ID", "NAME", "ATTEMPTS", timeHeader, "REASON"],
@@ -40,6 +50,7 @@ export function showJob(context: ConnectedContext, id: string | undefined) {
         [
           ["ID:", id],
           ["Queue:", job.queueName],
+          ["Group:", job.groupId ?? ""],
           ["Name:", job.name],
           ["Status:", job.status],
           ["Attempts:", String(job.attempts)],
@@ -107,10 +118,11 @@ const TIME_BY_STATUS: Record<string, [header: string, field: "runningAt" | "star
   running: ["RUNNING SINCE", "runningAt"],
 };
 
-type ListOptions = { queue?: string | undefined; status?: string | undefined; limit?: string | undefined };
+type ListOptions = { queue?: string | undefined; group?: string | undefined; status?: string | undefined; limit?: string | undefined };
 
 type Job = {
   queueName: string;
+  groupId?: string;
   name: string;
   payload: unknown;
   status: string;
