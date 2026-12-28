@@ -1,10 +1,10 @@
 # mongo-queue
 
-![Pixel art of a mountain valley at sunrise, with a river running through a pine forest](docs/banner.jpeg)
+[![Pixel art of a mountain valley at sunrise, with a river running through a pine forest](docs/banner.jpeg)](https://mongo-queue-demo.gtoselli.workers.dev)
 
 A transactional job queue and workflow engine backed by MongoDB.
 
-**[Try it live →](https://mongo-queue-demo.gtoselli.workers.dev)** Roll back an order, break the email provider, send a webhook twice, and watch what happens to the jobs in a real MongoDB.
+**[⛵ Live demo](https://mongo-queue-demo.gtoselli.workers.dev)** · [Use cases](docs/use-cases.md) · [Core](packages/core/README.md) · [Workflows](packages/workflows/README.md) · [CLI](packages/cli/README.md)
 
 [![CI](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml)
 
