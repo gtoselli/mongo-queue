@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" translate="no">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="google" content="notranslate" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mongo-queue: try it live</title>
+    <meta
+      name="description"
+      content="Real use cases of a job queue on MongoDB, running live: see what the app, the collections and the worker do."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/demo.css" />
+    <script type="module" src="/demo.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>mongo-queue</h1>
+      <p>Jobs in the MongoDB you already have. Pick a use case and see who does what.</p>
+      <a href="https://github.com/gtoselli/mongo-queue/tree/main/examples/demo">Code on GitHub</a>
+    </header>
+    <p class="real">
+      <strong>This is not a simulation.</strong> Every click runs the mongo-queue library on a real MongoDB database: the transactions, the
+      jobs and the retries are real. Only the email and payment providers are made up.
+    </p>
+    <nav aria-label="Use cases">
+      <button data-action="confirm">Confirm an order by email</button>
+      <button data-action="rollback">Roll an order back</button>
+      <button data-action="outage">Survive an email outage</button>
+      <button data-action="webhook">Handle a webhook once</button>
+      <button data-action="reminder">Remind a customer later</button>
+      <button data-action="bulk">Change 80 prices</button>
+    </nav>
+    <main>
+      <section class="stage" aria-label="The parts involved">
+        <div class="part" data-part="app">
+          <h2>Your app</h2>
+          <p id="app-note">Saves data and enqueues jobs</p>
+          <button data-action="pay" hidden>Pay the invoice</button>
+          <button data-action="retry" hidden>Unlock and retry the failed</button>
+        </div>
+        <div class="mongo">
+          <h2>MongoDB</h2>
+          <div class="part" data-part="records">
+            <h3><span id="collection">orders</span> collection</h3>
+            <div class="rows" id="records"></div>
+          </div>
+          <div class="part" data-part="jobs">
+            <h3>jobs collection</h3>
+            <div class="rows" id="jobs"></div>
+          </div>
+          <p id="transaction" hidden></p>
+        </div>
+        <div class="part" data-part="worker">
+          <h2>Worker</h2>
+          <p>Asks MongoDB for jobs to run</p>
+          <div class="rows" id="running"></div>
+        </div>
+        <div class="part" data-part="service">
+          <h2 id="service">Email provider</h2>
+          <p>Outside your system</p>
+        </div>
+      </section>
+      <div class="details">
+        <section>
+          <h2>What happens</h2>
+          <p id="message" role="status">Connecting…</p>
+          <ol id="steps" aria-live="polite"></ol>
+        </section>
+        <section>
+          <h2>The code</h2>
+          <pre id="code" tabindex="0"></pre>
+        </section>
+        <section>
+          <div id="group" hidden>
+            <h2>The life of the group</h2>
+            <div class="card">
+              <p class="title"><strong id="group-id"></strong><span class="badge" id="group-status"></span></p>
+              <div id="meter"></div>
+              <p id="counts"></p>
+              <div class="rows" id="failed"></div>
+            </div>
+          </div>
+          <h2>The life of the job</h2>
+          <p id="job-hint" hidden>One of the 80. Click a square to see another.</p>
+          <div class="card" id="job"></div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

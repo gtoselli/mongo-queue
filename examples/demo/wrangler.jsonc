@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mongo-queue-demo",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "public" },
+  // Use the library as it is in this repository, without building it.
+  "alias": { "@mongo-queue/core": "../../packages/core/src/index.ts" },
+  "durable_objects": { "bindings": [{ "name": "DEMO", "class_name": "Demo" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Demo"] }],
+  "dev": { "port": 3000 },
+}

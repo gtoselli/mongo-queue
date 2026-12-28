@@ -4,6 +4,8 @@
 
 A transactional job queue and workflow engine backed by MongoDB.
 
+**[Try it live →](https://mongo-queue-demo.gtoselli.workers.dev)** Roll back an order, break the email provider, send a webhook twice, and watch what happens to the jobs in a real MongoDB.
+
 [![CI](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/gtoselli/mongo-queue/actions/workflows/ci.yml)
 
 ```ts
@@ -32,7 +34,7 @@ So there is no order saved without its confirmation email, and no email sent for
 
 This is the [transactional outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html), with the queue itself as the outbox: there is no outbox collection to write to and no relay to move messages into a broker. There is nothing else to run, only the MongoDB you already have.
 
-See the [use cases](docs/use-cases.md) for real problems it solves, with the code: a webhook that arrives twice, a reminder for next week, a bulk action with its progress, an order fulfilled in several steps.
+See the [use cases](docs/use-cases.md) for real problems it solves, with the code: a webhook that arrives twice, a reminder for next week, a bulk action with its progress, an order fulfilled in several steps. You can also [play some of them live](https://mongo-queue-demo.gtoselli.workers.dev).
 
 ## Why not RabbitMQ, SQS or Kafka
 
