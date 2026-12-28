@@ -32,6 +32,8 @@ So there is no order saved without its confirmation email, and no email sent for
 
 This is the [transactional outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html), with the queue itself as the outbox: there is no outbox collection to write to and no relay to move messages into a broker. There is nothing else to run, only the MongoDB you already have.
 
+See the [use cases](docs/use-cases.md) for real problems it solves, with the code: a webhook that arrives twice, a reminder for next week, a bulk action with its progress, an order fulfilled in several steps.
+
 ## Why not RabbitMQ, SQS or Kafka
 
 A broker is a second system next to your database, and a write cannot be committed to both at once. If you save the order and then publish the message, a crash in between loses the message; the other way round, you publish a message for an order that was never saved. The usual fix is an outbox table and a relay that moves its rows to the broker, which is a queue in your database anyway.
