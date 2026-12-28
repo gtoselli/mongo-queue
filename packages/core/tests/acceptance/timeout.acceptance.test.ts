@@ -103,9 +103,9 @@ describe("time out a job that runs for too long", () => {
     await expect
       .poll(async () => (await db.collection("jobs").findOne({ name: "sendInvoice" }))?.["status"], { interval: 10 })
       .toBe("failed");
-    expect(await db.collection("jobs").findOne({ name: "sendOrderConfirmation" })).toEqual(
-      expect.objectContaining({ status: "completed" }),
-    );
+    await expect
+      .poll(async () => (await db.collection("jobs").findOne({ name: "sendOrderConfirmation" }))?.["status"], { interval: 10 })
+      .toBe("completed");
   });
 
   it("ignores the result of a handler that finishes after it has timed out", async () => {
