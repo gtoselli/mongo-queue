@@ -36,14 +36,14 @@ describe("initialize the database schema", () => {
     expect(await secondaryIndexes()).toEqual([]);
   });
 
-  it("serves the queries of the worker and of the failed jobs lookup from indexes", async () => {
+  it("serves the queries of the worker, of the failed jobs lookup and of the groups from indexes", async () => {
     const queue = MongoQueue({ db });
     await queue.initialize();
     await inTransaction(client, async (session) => {
       await queue.enqueue(
         "emails",
         { name: "sendOrderConfirmation", payload: { orderNumber: 42 }, idempotencyKey: "order-42" },
-        { session },
+        { session, groupId: "import-7" },
       );
     });
     const handled = Promise.withResolvers<void>();
@@ -53,6 +53,7 @@ describe("initialize the database schema", () => {
     await handled.promise;
     await worker.stop();
     await queue.getFailedJobs("emails").next();
+    await queue.countGroupJobs("import-7");
 
     const indexes = await secondaryIndexes();
     expect(indexes).not.toEqual([]);

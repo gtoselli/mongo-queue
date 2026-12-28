@@ -154,6 +154,30 @@ A `failed` job is kept until someone retries it. A retried job gets one more att
 
 The [command line](../cli/README.md) does the same from a terminal.
 
+## Follow a group of jobs
+
+Jobs enqueued with the same `groupId` can be followed together, for example to show how far a bulk operation has got:
+
+```ts
+await queue.enqueue("orders", jobs, { session, groupId: "import-7" });
+
+await queue.countGroupJobs("import-7");
+// { pending: 0, running: 0, completed: 78, failed: 2 }
+
+for await (const job of queue.getGroupJobs("import-7", { status: "failed" })) console.log(job.payload, job.latestFailureReason);
+```
+
+You choose the id. Without a `status`, `getGroupJobs` returns all the jobs of the group, in no particular order.
+
+A group is only a label on its jobs, and has no status of its own:
+
+- It has nothing left to do when no job is `pending` or `running`. Enqueue all its jobs in one transaction, or it can look finished before the last ones arrive.
+- A job that fails does not stop the others. Once retried, it is counted as `pending` again.
+- Its jobs can be in different queues.
+- A job skipped as a duplicate stays in the group it was first enqueued with, if any.
+- Completed jobs are no longer counted once they are deleted, after their retention.
+- A group nobody has enqueued jobs for has all the counts at 0.
+
 ## Logs and traces
 
 `MongoQueue` logs nothing unless you give it a logger: an object with `debug`, `info`, `warn` and `error`, each called with the name of an event and its details.

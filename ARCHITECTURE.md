@@ -25,6 +25,7 @@ flowchart LR
 | ------------------- | --------------------------------- | ------------------------------------------------------------------------- |
 | Job                 | `jobs` collection                 | Something to do once: a queue name, a name, a payload and a status.       |
 | Queue               | the `queueName` of a job          | A name that groups jobs. It is not stored anywhere else.                  |
+| Group               | the `groupId` of a job            | A label on jobs to follow together. It is not stored anywhere else.       |
 | Worker              | your process                      | A loop that takes the jobs of one queue and passes them to a handler.     |
 | Workflow definition | your code                         | A name, a version and a list of steps. Each step has a `run` function.    |
 | Registered version  | `workflow_definitions` collection | The step names and dependencies of a version, so that they cannot change. |

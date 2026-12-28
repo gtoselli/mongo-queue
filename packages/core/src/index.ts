@@ -8,6 +8,7 @@ export type {
   JobHandlerContext,
   JobParams,
   JobState,
+  JobStatus,
   WorkOptions,
 } from "./types.ts";
 export { applyMigrations, SCHEMA_VERSION } from "./migrations.ts";

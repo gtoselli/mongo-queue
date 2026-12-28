@@ -14,7 +14,14 @@ export async function applyMigrations(db: Db, schemaName: string, migrations: ((
   await metadata.updateOne({ _id: schemaName }, { $max: { version: migrations.length } }, { upsert: true });
 }
 
-export const MIGRATIONS = [createJobIndexes, createIdempotencyKeyIndex, orderPendingJobsIndex, createFailedJobsIndex, expireCompletedJobs];
+export const MIGRATIONS = [
+  createJobIndexes,
+  createIdempotencyKeyIndex,
+  orderPendingJobsIndex,
+  createFailedJobsIndex,
+  expireCompletedJobs,
+  createGroupJobsIndex,
+];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -56,4 +63,8 @@ async function expireCompletedJobs(jobs: Jobs) {
     { status: "completed", deleteAfter: { $exists: false } },
     { $set: { deleteAfter: new Date(Date.now() + DEFAULT_RETENTION_MS) } },
   );
+}
+
+async function createGroupJobsIndex(jobs: Jobs) {
+  await jobs.createIndex({ groupId: 1, status: 1 }, { name: "group_jobs", partialFilterExpression: { groupId: { $exists: true } } }, {});
 }

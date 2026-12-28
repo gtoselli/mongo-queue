@@ -10,6 +10,7 @@ export type JobParams = {
 
 export type EnqueueOptions = {
   session: ClientSession;
+  groupId?: string;
 };
 
 export type Job = {
@@ -25,6 +26,8 @@ export type JobState = Job & {
   enqueuedAt?: Date;
   finishedAt?: Date;
 };
+
+export type JobStatus = JobState["status"];
 
 export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<void> | void;
 
@@ -54,6 +57,7 @@ export type Jobs = Collection<JobDocument>;
 
 export type JobDocument = {
   queueName: string;
+  groupId?: string;
   name: string;
   payload: unknown;
   status: "pending" | "running" | "completed" | "failed";
